@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__laravel-boost__application-info",
+      "mcp__laravel-boost__database-schema",
+      "Bash(php artisan:*)",
+      "Bash(where php:*)",
+      "Read(//c//**)",
+      "Read(//usr/local/bin/**)",
+      "Bash(ls /c/php*)",
+      "Read(//c/xampp/**)",
+      "Read(//c/laragon/bin/**)",
+      "Read(//c/Program Files/**)",
+      "Bash(find /c -maxdepth 4 -name \"php.exe\")",
+      "Bash(cmd.exe /c \"where php\")",
+      "mcp__laravel-boost__last-error",
+      "mcp__phpstorm__execute_terminal_command",
+      "mcp__phpstorm__create_new_file"
+    ]
+  }
+}
