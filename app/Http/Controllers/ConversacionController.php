@@ -38,7 +38,7 @@ class ConversacionController extends Controller
 
     public function show(Request $request, Conversacion $conversacion): Response
     {
-        if ($conversacion->user_id !== $request->user()->id) {
+        if ((int) $conversacion->user_id !== (int) $request->user()->id) {
             abort(403);
         }
 
@@ -51,7 +51,7 @@ class ConversacionController extends Controller
 
     public function storeMensaje(Request $request, Conversacion $conversacion): RedirectResponse
     {
-        if ($conversacion->user_id !== $request->user()->id) {
+        if ((int) $conversacion->user_id !== (int) $request->user()->id) {
             abort(403);
         }
 

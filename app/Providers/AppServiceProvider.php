@@ -3,7 +3,7 @@
 namespace App\Providers;
 
 use App\Contracts\ServicioIA;
-use App\Services\IA\ServicioIADummy;
+use App\Services\IA\ServicioIAGoogle;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
@@ -17,7 +17,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        $this->app->bind(ServicioIA::class, ServicioIADummy::class);
+        $this->app->bind(ServicioIA::class, ServicioIAGoogle::class);
     }
 
     /**
