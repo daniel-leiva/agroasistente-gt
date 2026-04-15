@@ -89,8 +89,8 @@ const enviarMensaje = () => {
         <div ref="scrollContainer" class="flex-1 overflow-y-auto p-4 space-y-4">
             <div v-if="conversacion.mensajes.length === 0" class="flex flex-col items-center justify-center h-full text-center">
                 <Bot class="h-12 w-12 text-green-600/50 mb-4" />
-                <p class="text-sm font-medium text-gray-500 dark:text-zinc-400">¿En qué puedo ayudarte hoy?</p>
-                <p class="text-xs text-gray-400 dark:text-zinc-500 mt-1">Escribe tu consulta abajo para comenzar.</p>
+                <p class="text-sm font-medium text-gray-500 dark:text-zinc-400">Cuéntame el cultivo y el problema.</p>
+                <p class="text-xs text-gray-400 dark:text-zinc-500 mt-1">Te responderé corto, práctico y con lo más importante primero.</p>
             </div>
 
             <div
