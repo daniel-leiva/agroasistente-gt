@@ -46,6 +46,144 @@ En esos casos, pide elegir entre pocas opciones utiles, por ejemplo etapa del cu
 Si falta informacion importante, pide unicamente lo indispensable para orientar mejor.
 TEXT;
 
+    private const string PROMPT_ANALISIS_IMAGEN = <<<'TEXT'
+Analiza la imagen agricola recibida y responde en formato JSON valido con exactamente estas claves:
+cultivo_detectado: nombre del cultivo visible o null si no se identifica
+problema_detectado: nombre del problema, plaga o enfermedad detectada o null si no hay problema evidente
+nivel_confianza: numero entero de 0 a 100 que indica tu certeza sobre el analisis
+nivel_gravedad: "bajo", "medio" o "alto" segun la urgencia, o null si no aplica
+accion_sugerida: texto breve con la accion inmediata recomendada, en espanol simple, o null
+requiere_asesor_humano: true si la confianza es menor a 50, el caso parece grave o el problema no es claro; false en caso contrario
+respuesta_texto: respuesta en texto plano, breve, practica y en espanol, lista para mostrar en burbuja de chat; sin markdown, sin listas, sin asteriscos
+
+Responde SOLO con el JSON, sin texto adicional, sin markdown, sin bloque de codigo.
+El JSON debe ser valido y parseable directamente.
+TEXT;
+
+    /**
+     * @param  array<int, array{mime_type: string, data: string}>  $imagenesBase64
+     * @return array{cultivo_detectado: string|null, problema_detectado: string|null, nivel_confianza: int, nivel_gravedad: string|null, accion_sugerida: string|null, requiere_asesor_humano: bool, respuesta_texto: string}
+     */
+    public function analizarImagenes(string $mensajeUsuario, Conversacion $conversacion, array $imagenesBase64): array
+    {
+        $apiKey = (string) config('ia.gemini.api_key', '');
+        $modelo = (string) config('ia.gemini.modelo', 'gemini-2.5-flash');
+        $baseUrl = rtrim((string) config('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta'), '/');
+
+        if ($apiKey === '') {
+            return $this->resultadoFallbackImagen('Falta configurar la clave de Gemini en el servidor.');
+        }
+
+        $partes = [];
+
+        if ($mensajeUsuario !== '') {
+            $partes[] = ['text' => $mensajeUsuario];
+        }
+
+        foreach ($imagenesBase64 as $imagen) {
+            $partes[] = [
+                'inline_data' => [
+                    'mime_type' => $imagen['mime_type'],
+                    'data' => $imagen['data'],
+                ],
+            ];
+        }
+
+        try {
+            $response = Http::baseUrl($baseUrl)
+                ->acceptJson()
+                ->asJson()
+                ->connectTimeout(15)
+                ->timeout(30)
+                ->retry(1, 1000)
+                ->withQueryParameters(['key' => $apiKey])
+                ->post("models/{$modelo}:generateContent", [
+                    'system_instruction' => [
+                        'parts' => [
+                            ['text' => self::PROMPT_ANALISIS_IMAGEN],
+                        ],
+                    ],
+                    'contents' => [[
+                        'role' => 'user',
+                        'parts' => $partes,
+                    ]],
+                    'generationConfig' => [
+                        'responseMimeType' => 'application/json',
+                    ],
+                ])
+                ->throw();
+        } catch (ConnectionException $exception) {
+            $this->registrarErrorDeConexion($exception, $conversacion, $modelo);
+
+            return $this->resultadoFallbackImagen('No se pudo conectar al servicio de IA para el análisis visual.');
+        } catch (RequestException $exception) {
+            $this->registrarErrorDelProveedor($exception, $conversacion, $modelo);
+
+            return $this->resultadoFallbackImagen('El servicio de IA devolvió un error al analizar la imagen.');
+        }
+
+        $texto = collect($response->json('candidates.0.content.parts', []))
+            ->pluck('text')
+            ->filter(fn (mixed $p): bool => is_string($p) && trim($p) !== '')
+            ->implode('');
+
+        return $this->parsearResultadoAnalisis($texto);
+    }
+
+    /**
+     * @return array{cultivo_detectado: string|null, problema_detectado: string|null, nivel_confianza: int, nivel_gravedad: string|null, accion_sugerida: string|null, requiere_asesor_humano: bool, respuesta_texto: string}
+     */
+    protected function parsearResultadoAnalisis(string $texto): array
+    {
+        $texto = trim($texto);
+        $texto = preg_replace('/^```(?:json)?\s*/i', '', $texto) ?? $texto;
+        $texto = preg_replace('/\s*```$/', '', $texto) ?? $texto;
+
+        $datos = json_decode(trim($texto), true);
+
+        if (! is_array($datos)) {
+            return $this->resultadoFallbackImagen('No se pudo interpretar la respuesta del análisis visual.');
+        }
+
+        $confianza = (int) ($datos['nivel_confianza'] ?? 0);
+        $gravedad = isset($datos['nivel_gravedad']) && in_array($datos['nivel_gravedad'], ['bajo', 'medio', 'alto'], true)
+            ? $datos['nivel_gravedad']
+            : null;
+
+        $requiereAsesor = (bool) ($datos['requiere_asesor_humano'] ?? false);
+        if ($confianza < 50 || $gravedad === 'alto') {
+            $requiereAsesor = true;
+        }
+
+        return [
+            'cultivo_detectado' => isset($datos['cultivo_detectado']) && $datos['cultivo_detectado'] !== '' ? (string) $datos['cultivo_detectado'] : null,
+            'problema_detectado' => isset($datos['problema_detectado']) && $datos['problema_detectado'] !== '' ? (string) $datos['problema_detectado'] : null,
+            'nivel_confianza' => max(0, min(100, $confianza)),
+            'nivel_gravedad' => $gravedad,
+            'accion_sugerida' => isset($datos['accion_sugerida']) && $datos['accion_sugerida'] !== '' ? (string) $datos['accion_sugerida'] : null,
+            'requiere_asesor_humano' => $requiereAsesor,
+            'respuesta_texto' => isset($datos['respuesta_texto']) && $datos['respuesta_texto'] !== ''
+                ? $this->limpiarRespuesta((string) $datos['respuesta_texto'])
+                : 'No pude generar una respuesta del análisis visual en este momento.',
+        ];
+    }
+
+    /**
+     * @return array{cultivo_detectado: null, problema_detectado: null, nivel_confianza: int, nivel_gravedad: null, accion_sugerida: null, requiere_asesor_humano: bool, respuesta_texto: string}
+     */
+    protected function resultadoFallbackImagen(string $mensaje): array
+    {
+        return [
+            'cultivo_detectado' => null,
+            'problema_detectado' => null,
+            'nivel_confianza' => 0,
+            'nivel_gravedad' => null,
+            'accion_sugerida' => null,
+            'requiere_asesor_humano' => true,
+            'respuesta_texto' => $mensaje,
+        ];
+    }
+
     public function generarRespuesta(string $mensajeUsuario, Conversacion $conversacion): string
     {
         $apiKey = (string) config('ia.gemini.api_key', '');

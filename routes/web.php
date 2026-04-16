@@ -14,6 +14,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('conversaciones', [ConversacionController::class, 'store'])->name('conversaciones.store');
     Route::get('conversaciones/{conversacion}', [ConversacionController::class, 'show'])->name('conversaciones.show');
     Route::post('conversaciones/{conversacion}/mensajes', [ConversacionController::class, 'storeMensaje'])->name('conversaciones.mensajes.store');
+    Route::get('imagenes/{imagenMensaje}', [ConversacionController::class, 'verImagen'])->name('imagenes.ver');
 });
 
 require __DIR__.'/settings.php';

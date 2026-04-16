@@ -296,7 +296,7 @@ test('servicio ia devuelve mensaje temporal cuando hay timeout o falla de red', 
 
     $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Consulta sobre tomate', $conversacion);
 
-    expect($respuesta)->toBe('El servicio de IA no respondio a tiempo o esta temporalmente inestable. Intenta de nuevo en breve.');
+    expect($respuesta)->toBe('El servicio de IA esta temporalmente ocupado. Intenta de nuevo en breve.');
 
     Log::shouldHaveReceived('warning')
         ->once()
@@ -326,5 +326,136 @@ test('servicio ia devuelve mensaje generico cuando el proveedor falla', function
 
     $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Consulta sobre frijol', $conversacion);
 
-    expect($respuesta)->toBe('No pude obtener una respuesta de Gemini en este momento. Intenta de nuevo en breve.');
+    expect($respuesta)->toBe('No pude obtener una respuesta del asistente en este momento. Intenta de nuevo en breve.');
+});
+
+test('analizarImagenes sin api key devuelve fallback con requiere_asesor_humano true', function () {
+    config()->set('ia.gemini.api_key', null);
+
+    $servicio = app(ServicioIAGoogle::class);
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+
+    $resultado = $servicio->analizarImagenes('foto de planta', $conversacion, [
+        ['mime_type' => 'image/jpeg', 'data' => base64_encode('fake-image-bytes')],
+    ]);
+
+    expect($resultado['requiere_asesor_humano'])->toBeTrue()
+        ->and($resultado['nivel_confianza'])->toBe(0)
+        ->and($resultado['cultivo_detectado'])->toBeNull()
+        ->and($resultado['respuesta_texto'])->toContain('Falta configurar');
+});
+
+test('analizarImagenes parsea correctamente json valido de gemini', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-test-model');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => Http::response([
+            'candidates' => [[
+                'content' => [
+                    'parts' => [[
+                        'text' => json_encode([
+                            'cultivo_detectado' => 'Maiz',
+                            'problema_detectado' => 'Pudricion de raiz',
+                            'nivel_confianza' => 72,
+                            'nivel_gravedad' => 'medio',
+                            'accion_sugerida' => 'Reducir riego y aplicar fungicida.',
+                            'requiere_asesor_humano' => false,
+                            'respuesta_texto' => 'Se observa posible pudricion de raiz en maiz.',
+                        ]),
+                    ]],
+                ],
+            ]],
+        ]),
+    ]);
+
+    $servicio = app(ServicioIAGoogle::class);
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+
+    $resultado = $servicio->analizarImagenes('revisa esta foto', $conversacion, [
+        ['mime_type' => 'image/jpeg', 'data' => base64_encode('fake')],
+    ]);
+
+    expect($resultado['cultivo_detectado'])->toBe('Maiz')
+        ->and($resultado['problema_detectado'])->toBe('Pudricion de raiz')
+        ->and($resultado['nivel_confianza'])->toBe(72)
+        ->and($resultado['nivel_gravedad'])->toBe('medio')
+        ->and($resultado['requiere_asesor_humano'])->toBeFalse()
+        ->and($resultado['respuesta_texto'])->toContain('pudricion de raiz');
+});
+
+test('analizarImagenes marca requiere_asesor_humano true cuando confianza es baja', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-test-model');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => Http::response([
+            'candidates' => [[
+                'content' => [
+                    'parts' => [[
+                        'text' => json_encode([
+                            'cultivo_detectado' => 'Frijol',
+                            'problema_detectado' => null,
+                            'nivel_confianza' => 30,
+                            'nivel_gravedad' => 'bajo',
+                            'accion_sugerida' => null,
+                            'requiere_asesor_humano' => false,
+                            'respuesta_texto' => 'No pude identificar el problema con certeza.',
+                        ]),
+                    ]],
+                ],
+            ]],
+        ]),
+    ]);
+
+    $servicio = app(ServicioIAGoogle::class);
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+
+    $resultado = $servicio->analizarImagenes('revisa', $conversacion, [
+        ['mime_type' => 'image/jpeg', 'data' => base64_encode('fake')],
+    ]);
+
+    expect($resultado['requiere_asesor_humano'])->toBeTrue()
+        ->and($resultado['nivel_confianza'])->toBe(30);
+});
+
+test('analizarImagenes marca requiere_asesor_humano true cuando gravedad es alta', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-test-model');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => Http::response([
+            'candidates' => [[
+                'content' => [
+                    'parts' => [[
+                        'text' => json_encode([
+                            'cultivo_detectado' => 'Tomate',
+                            'problema_detectado' => 'Virus del mosaico',
+                            'nivel_confianza' => 80,
+                            'nivel_gravedad' => 'alto',
+                            'accion_sugerida' => 'Retire las plantas afectadas de inmediato.',
+                            'requiere_asesor_humano' => false,
+                            'respuesta_texto' => 'Posible virus del mosaico con alta gravedad.',
+                        ]),
+                    ]],
+                ],
+            ]],
+        ]),
+    ]);
+
+    $servicio = app(ServicioIAGoogle::class);
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+
+    $resultado = $servicio->analizarImagenes('revisa', $conversacion, [
+        ['mime_type' => 'image/jpeg', 'data' => base64_encode('fake')],
+    ]);
+
+    expect($resultado['requiere_asesor_humano'])->toBeTrue()
+        ->and($resultado['nivel_gravedad'])->toBe('alto');
 });

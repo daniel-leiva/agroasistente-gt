@@ -87,7 +87,7 @@ test('usuario no puede enviar mensaje a conversacion ajena', function () {
         ->assertForbidden();
 });
 
-test('contenido vacio falla validacion', function () {
+test('mensaje sin contenido ni imagenes devuelve error', function () {
     $user = User::factory()->create();
     $conversacion = Conversacion::factory()->create(['user_id' => $user->id]);
     $token = 'test-token';
