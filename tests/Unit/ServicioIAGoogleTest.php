@@ -296,7 +296,7 @@ test('servicio ia devuelve mensaje temporal cuando hay timeout o falla de red', 
 
     $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Consulta sobre tomate', $conversacion);
 
-    expect($respuesta)->toContain('no respondio a tiempo o esta temporalmente inestable');
+    expect($respuesta)->toBe('El servicio de IA no respondio a tiempo o esta temporalmente inestable. Intenta de nuevo en breve.');
 
     Log::shouldHaveReceived('warning')
         ->once()
@@ -326,5 +326,5 @@ test('servicio ia devuelve mensaje generico cuando el proveedor falla', function
 
     $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Consulta sobre frijol', $conversacion);
 
-    expect($respuesta)->toContain('No pude obtener una respuesta de Gemini');
+    expect($respuesta)->toBe('No pude obtener una respuesta de Gemini en este momento. Intenta de nuevo en breve.');
 });
