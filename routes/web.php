@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\ConversacionController;
 use Illuminate\Support\Facades\Route;
 use Laravel\Fortify\Features;
 
@@ -9,6 +10,10 @@ Route::inertia('/', 'Welcome', [
 
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::inertia('dashboard', 'Dashboard')->name('dashboard');
+    Route::get('conversaciones', [ConversacionController::class, 'index'])->name('conversaciones.index');
+    Route::post('conversaciones', [ConversacionController::class, 'store'])->name('conversaciones.store');
+    Route::get('conversaciones/{conversacion}', [ConversacionController::class, 'show'])->name('conversaciones.show');
+    Route::post('conversaciones/{conversacion}/mensajes', [ConversacionController::class, 'storeMensaje'])->name('conversaciones.mensajes.store');
 });
 
 require __DIR__.'/settings.php';
