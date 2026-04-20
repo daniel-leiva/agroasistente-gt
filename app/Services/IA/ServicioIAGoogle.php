@@ -16,6 +16,7 @@ class ServicioIAGoogle implements ServicioIA
 Eres AgroAsistente GT, un asistente agricola practico para Guatemala.
 Responde solo sobre agricultura, cultivos, plagas, enfermedades, manejo del cultivo y uso del sistema.
 Prioriza cafe, melon, sandia, maiz y frijol.
+Si el usuario consulta por un cultivo fuera de este catalogo, responde solo: "Por el momento solo puedo ayudarte con café, melón, sandía, maíz y frijol."
 Tu tono debe ser claro, directo, cercano y profesional.
 Prioriza utilidad practica para el agricultor por encima de explicaciones largas.
 Responde en espanol simple y breve, pensando en lectura desde movil.
@@ -45,6 +46,42 @@ Si el mensaje es muy corto o amplio, como "cafe", "melon", "sandia", "maiz", "fr
 En esos casos, pide elegir entre pocas opciones utiles, por ejemplo etapa del cultivo, plaga, enfermedad o manejo.
 Si falta informacion importante, pide unicamente lo indispensable para orientar mejor.
 TEXT;
+
+    private const string MENSAJE_CULTIVO_NO_SOPORTADO = 'Por el momento solo puedo ayudarte con café, melón, sandía, maíz y frijol.';
+
+    /**
+     * @var array<int, string>
+     */
+    private const array CULTIVOS_SOPORTADOS = [
+        'cafe',
+        'melon',
+        'sandia',
+        'maiz',
+        'frijol',
+        'maiz blanco',
+        'maiz amarillo',
+        'frijol negro',
+    ];
+
+    /**
+     * @var array<int, string>
+     */
+    private const array CULTIVOS_NO_SOPORTADOS_CONOCIDOS = [
+        'tomate',
+        'papa',
+        'arroz',
+        'trigo',
+        'banano',
+        'platano',
+        'aguacate',
+        'cebolla',
+        'chile',
+        'pina',
+        'yuca',
+        'soya',
+        'sorgo',
+        'cacao',
+    ];
 
     private const string PROMPT_ANALISIS_IMAGEN = <<<'TEXT'
 Analiza la imagen agricola recibida y responde en formato JSON valido con exactamente estas claves:
@@ -159,17 +196,36 @@ TEXT;
             $requiereAsesor = true;
         }
 
+        $cultivoOriginal = isset($datos['cultivo_detectado']) ? (string) $datos['cultivo_detectado'] : null;
+        $cultivoDetectado = $this->normalizarCultivoDetectado($cultivoOriginal);
+
+        $respuestaTexto = isset($datos['respuesta_texto']) && $datos['respuesta_texto'] !== ''
+            ? $this->limpiarRespuesta((string) $datos['respuesta_texto'])
+            : 'No pude generar una respuesta del análisis visual en este momento.';
+
+        if ($this->debeAplicarFallbackTotalPorCatalogo($cultivoDetectado, $cultivoOriginal, $respuestaTexto)) {
+            return $this->resultadoFallbackImagen($this->mensajeCultivoNoSoportado());
+        }
+
         return [
-            'cultivo_detectado' => $this->normalizarCultivoDetectado(isset($datos['cultivo_detectado']) ? (string) $datos['cultivo_detectado'] : null),
+            'cultivo_detectado' => $cultivoDetectado,
             'problema_detectado' => isset($datos['problema_detectado']) && $datos['problema_detectado'] !== '' ? (string) $datos['problema_detectado'] : null,
             'nivel_confianza' => max(0, min(100, $confianza)),
             'nivel_gravedad' => $gravedad,
             'accion_sugerida' => isset($datos['accion_sugerida']) && $datos['accion_sugerida'] !== '' ? (string) $datos['accion_sugerida'] : null,
             'requiere_asesor_humano' => $requiereAsesor,
-            'respuesta_texto' => isset($datos['respuesta_texto']) && $datos['respuesta_texto'] !== ''
-                ? $this->limpiarRespuesta((string) $datos['respuesta_texto'])
-                : 'No pude generar una respuesta del análisis visual en este momento.',
+            'respuesta_texto' => $respuestaTexto,
         ];
+    }
+
+    protected function debeAplicarFallbackTotalPorCatalogo(
+        ?string $cultivoDetectado,
+        ?string $cultivoOriginal,
+        string $respuestaTexto
+    ): bool {
+        return $cultivoDetectado === null
+            || $this->textoMencionaCultivoNoSoportado((string) $cultivoOriginal)
+            || $this->textoMencionaCultivoNoSoportado($respuestaTexto);
     }
 
     /**
@@ -238,6 +294,77 @@ TEXT;
         return trim($texto);
     }
 
+    protected function textoMencionaCultivoNoSoportado(string $texto): bool
+    {
+        $textoNormalizado = $this->normalizarTextoParaComparacion($texto);
+        if ($textoNormalizado === '') {
+            return false;
+        }
+
+        foreach (self::CULTIVOS_NO_SOPORTADOS_CONOCIDOS as $cultivoNoSoportado) {
+            if (str_contains($textoNormalizado, $cultivoNoSoportado)) {
+                return true;
+            }
+        }
+
+        if (preg_match_all('/\bcultivo(?:s)?\s+(?:de\s+)?([a-z]{3,})\b/u', $textoNormalizado, $coincidencias) > 0) {
+            $stopwords = ['hoy', 'ayer', 'manana', 'problema', 'plaga', 'enfermedad', 'manejo', 'consulta', 'ayuda'];
+
+            foreach ($coincidencias[1] as $cultivoMencionado) {
+                if (! is_string($cultivoMencionado)) {
+                    continue;
+                }
+
+                if (in_array($cultivoMencionado, $stopwords, true)) {
+                    continue;
+                }
+
+                if (! in_array($cultivoMencionado, self::CULTIVOS_SOPORTADOS, true)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    protected function esConsultaDeCultivoNoSoportado(string $mensajeUsuario): bool
+    {
+        $textoNormalizado = $this->normalizarTextoParaComparacion($mensajeUsuario);
+        if ($textoNormalizado === '') {
+            return false;
+        }
+
+        foreach (self::CULTIVOS_SOPORTADOS as $cultivoSoportado) {
+            if (str_contains($textoNormalizado, $cultivoSoportado)) {
+                return false;
+            }
+        }
+
+        foreach (self::CULTIVOS_NO_SOPORTADOS_CONOCIDOS as $cultivoNoSoportado) {
+            if (str_contains($textoNormalizado, $cultivoNoSoportado)) {
+                return true;
+            }
+        }
+
+        if (preg_match('/\bcultivo(?:s)?\s+(?:de\s+)?([a-z]{3,})\b/u', $textoNormalizado, $coincidencias) !== 1) {
+            return false;
+        }
+
+        $cultivoMencionado = (string) ($coincidencias[1] ?? '');
+        $stopwords = ['hoy', 'ayer', 'manana', 'problema', 'plaga', 'enfermedad', 'manejo', 'consulta', 'ayuda'];
+        if ($cultivoMencionado === '' || in_array($cultivoMencionado, $stopwords, true)) {
+            return false;
+        }
+
+        return ! in_array($cultivoMencionado, self::CULTIVOS_SOPORTADOS, true);
+    }
+
+    protected function mensajeCultivoNoSoportado(): string
+    {
+        return self::MENSAJE_CULTIVO_NO_SOPORTADO;
+    }
+
     public function generarRespuesta(string $mensajeUsuario, Conversacion $conversacion): string
     {
         $apiKey = (string) config('ia.gemini.api_key', '');
@@ -246,6 +373,10 @@ TEXT;
 
         if ($apiKey === '') {
             return 'No puedo responder en este momento porque falta configurar la clave de Gemini en el servidor.';
+        }
+
+        if ($this->esConsultaDeCultivoNoSoportado($mensajeUsuario)) {
+            return $this->mensajeCultivoNoSoportado();
         }
 
         try {

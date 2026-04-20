@@ -28,6 +28,47 @@ test('servicio ia devuelve mensaje claro cuando falta api key', function () {
     expect($respuesta)->toContain('falta configurar la clave de Gemini');
 });
 
+test('servicio ia restringe cultivos fuera del catalogo vigente', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-test-model');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Http::preventStrayRequests();
+
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+
+    $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Tengo plaga en tomate', $conversacion);
+
+    expect($respuesta)->toBe('Por el momento solo puedo ayudarte con café, melón, sandía, maíz y frijol.');
+});
+
+test('servicio ia mantiene soporte para cultivos vigentes', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-test-model');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => Http::response([
+            'candidates' => [
+                [
+                    'content' => [
+                        'parts' => [
+                            ['text' => 'Revisa el envés de las hojas de maíz y el avance del daño.'],
+                        ],
+                    ],
+                ],
+            ],
+        ]),
+    ]);
+
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+
+    $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Tengo plaga en maiz', $conversacion);
+
+    expect($respuesta)->toContain('hojas de maíz');
+});
+
 test('servicio ia extrae el texto final de gemini', function () {
     config()->set('ia.gemini.api_key', 'gemini-test-key');
     config()->set('ia.gemini.modelo', 'gemini-test-model');
@@ -460,7 +501,7 @@ test('analizarImagenes marca requiere_asesor_humano true cuando gravedad es alta
         ->and($resultado['nivel_gravedad'])->toBe('alto');
 });
 
-test('analizarImagenes deja cultivo_detectado en null cuando no coincide con catalogo vigente', function () {
+test('analizarImagenes aplica fallback completo cuando detecta cultivo fuera del catalogo vigente', function () {
     config()->set('ia.gemini.api_key', 'gemini-test-key');
     config()->set('ia.gemini.modelo', 'gemini-test-model');
     config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
@@ -494,5 +535,10 @@ test('analizarImagenes deja cultivo_detectado en null cuando no coincide con cat
     ]);
 
     expect($resultado['cultivo_detectado'])->toBeNull()
-        ->and($resultado['problema_detectado'])->toBe('Mancha foliar');
+        ->and($resultado['problema_detectado'])->toBeNull()
+        ->and($resultado['nivel_confianza'])->toBe(0)
+        ->and($resultado['nivel_gravedad'])->toBeNull()
+        ->and($resultado['accion_sugerida'])->toBeNull()
+        ->and($resultado['requiere_asesor_humano'])->toBeTrue()
+        ->and($resultado['respuesta_texto'])->toBe('Por el momento solo puedo ayudarte con café, melón, sandía, maíz y frijol.');
 });

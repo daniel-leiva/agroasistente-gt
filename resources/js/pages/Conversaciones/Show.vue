@@ -38,6 +38,9 @@ type Conversacion = {
     mensajes: Mensaje[];
 };
 
+type CultivoClave = 'cafe' | 'melon' | 'sandia' | 'maiz' | 'frijol';
+type VarianteClave = 'blanco' | 'amarillo' | 'negro';
+
 const props = defineProps<{
     conversacion: Conversacion;
 }>();
@@ -66,6 +69,108 @@ const form = useForm({
     imagenes: [] as File[],
 });
 
+const esConversacionVacia = computed(() => props.conversacion.mensajes.length === 0);
+
+const opcionesCultivo: Array<{ valor: CultivoClave; etiqueta: string }> = [
+    { valor: 'cafe', etiqueta: 'Café' },
+    { valor: 'melon', etiqueta: 'Melón' },
+    { valor: 'sandia', etiqueta: 'Sandía' },
+    { valor: 'maiz', etiqueta: 'Maíz' },
+    { valor: 'frijol', etiqueta: 'Frijol' },
+];
+
+const MENSAJE_CULTIVO_NO_SOPORTADO =
+    'por el momento solo puedo ayudarte con cafe melon sandia maiz y frijol';
+
+const normalizarTexto = (texto: string): string => {
+    return texto
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/\p{M}+/gu, '')
+        .replace(/[^a-z0-9\s]/gu, ' ')
+        .replace(/\s+/gu, ' ')
+        .trim();
+};
+
+const variantesPorCultivo: Record<'maiz' | 'frijol', Array<{ valor: VarianteClave; etiqueta: string }>> = {
+    maiz: [
+        { valor: 'blanco', etiqueta: 'Blanco' },
+        { valor: 'amarillo', etiqueta: 'Amarillo' },
+    ],
+    frijol: [{ valor: 'negro', etiqueta: 'Negro' }],
+};
+
+const cultivoSeleccionado = ref<CultivoClave | null>(null);
+const varianteSeleccionada = ref<VarianteClave | null>(null);
+
+const necesitaVariante = computed(() => cultivoSeleccionado.value === 'maiz' || cultivoSeleccionado.value === 'frijol');
+
+const opcionesVariante = computed(() => {
+    if (cultivoSeleccionado.value === 'maiz') {
+        return variantesPorCultivo.maiz;
+    }
+
+    if (cultivoSeleccionado.value === 'frijol') {
+        return variantesPorCultivo.frijol;
+    }
+
+    return [];
+});
+
+const seleccionGuiadaCompleta = computed(() => {
+    if (!cultivoSeleccionado.value) {
+        return false;
+    }
+
+    if (necesitaVariante.value) {
+        return varianteSeleccionada.value !== null;
+    }
+
+    return true;
+});
+
+const etiquetaCultivoSeleccionado = computed(() => {
+    if (!cultivoSeleccionado.value) {
+        return null;
+    }
+
+    return opcionesCultivo.find((opcion) => opcion.valor === cultivoSeleccionado.value)?.etiqueta ?? null;
+});
+
+const etiquetaSeleccionGuiada = computed(() => {
+    if (!etiquetaCultivoSeleccionado.value) {
+        return null;
+    }
+
+    if (!necesitaVariante.value) {
+        return etiquetaCultivoSeleccionado.value;
+    }
+
+    const etiquetaVariante = opcionesVariante.value.find((opcion) => opcion.valor === varianteSeleccionada.value)?.etiqueta;
+
+    if (!etiquetaVariante) {
+        return null;
+    }
+
+    return `${etiquetaCultivoSeleccionado.value} ${etiquetaVariante}`;
+});
+
+const ultimoMensajeAsistente = computed(() => {
+    const mensajesInvertidos = [...props.conversacion.mensajes].reverse();
+
+    return mensajesInvertidos.find((mensaje) => mensaje.rol === 'asistente') ?? null;
+});
+
+const asistenteSolicitaCultivoSoportado = computed(() => {
+    if (!ultimoMensajeAsistente.value) {
+        return false;
+    }
+
+    return normalizarTexto(ultimoMensajeAsistente.value.contenido).includes(MENSAJE_CULTIVO_NO_SOPORTADO);
+});
+
+const mostrarReorientacionCultivos = computed(() => !esConversacionVacia.value && asistenteSolicitaCultivoSoportado.value);
+
 const previsualizaciones = ref<string[]>([]);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 
@@ -80,6 +185,19 @@ const scrollToBottom = () => {
 onMounted(() => {
     scrollToBottom();
 });
+
+const seleccionarCultivo = (cultivo: CultivoClave) => {
+    if (cultivoSeleccionado.value === cultivo) {
+        return;
+    }
+
+    cultivoSeleccionado.value = cultivo;
+    varianteSeleccionada.value = null;
+};
+
+const seleccionarVariante = (variante: VarianteClave) => {
+    varianteSeleccionada.value = variante;
+};
 
 const seleccionarImagenes = (event: Event) => {
     const input = event.target as HTMLInputElement;
@@ -131,6 +249,26 @@ const colorGravedad = (nivel: string | null) => {
     return 'text-green-600 dark:text-green-400';
 };
 
+const esResultadoNoSoportado = (resultado: ResultadoAnalisis): boolean => {
+    const textoNormalizado = normalizarTexto(resultado.respuesta_texto);
+
+    return (
+        textoNormalizado.includes(MENSAJE_CULTIVO_NO_SOPORTADO) ||
+        (resultado.cultivo_detectado === null &&
+            resultado.problema_detectado === null &&
+            resultado.nivel_gravedad === null &&
+            resultado.nivel_confianza === 0)
+    );
+};
+
+const esResultadoSoportado = (resultado: ResultadoAnalisis): boolean => {
+    return !esResultadoNoSoportado(resultado);
+};
+
+const mostrarConfianza = (resultado: ResultadoAnalisis): boolean => {
+    return resultado.nivel_confianza > 0 && resultado.cultivo_detectado !== null && esResultadoSoportado(resultado);
+};
+
 const enviarMensaje = () => {
     const tieneContenido = form.contenido.trim() !== '';
     const tieneImagenes = form.imagenes.length > 0;
@@ -167,15 +305,68 @@ const enviarMensaje = () => {
 
         <!-- Área de Mensajes -->
         <div ref="scrollContainer" class="flex-1 overflow-y-auto p-4 space-y-4">
-            <div v-if="conversacion.mensajes.length === 0" class="flex flex-col items-center justify-center h-full text-center">
-                <Bot class="h-12 w-12 text-green-600/50 mb-4" />
-                <p class="text-sm font-medium text-gray-500 dark:text-zinc-400">Cuentame el cultivo y el problema.</p>
-                <p class="mt-1 text-xs text-gray-400 dark:text-zinc-500">
-                    Cultivos vigentes: cafe, melon, sandia, maiz y frijol.
-                </p>
-                <p class="mt-1 text-xs text-gray-400 dark:text-zinc-500">
-                    Variantes: maiz blanco, maiz amarillo y frijol negro.
-                </p>
+            <div v-if="esConversacionVacia" class="mx-auto w-full max-w-md space-y-3 py-3">
+                <div class="flex items-end gap-2">
+                    <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/40">
+                        <Bot class="h-5 w-5 text-green-700 dark:text-green-400" />
+                    </div>
+                    <div class="rounded-2xl rounded-bl-none border border-sidebar-border/70 bg-white px-4 py-2 text-sm text-gray-900 shadow-sm dark:border-sidebar-border dark:bg-zinc-900 dark:text-zinc-100">
+                        Hola, soy AgroAsistente GT. ¿Con qué cultivo necesitas ayuda hoy?
+                    </div>
+                </div>
+
+                <div class="ml-10 grid grid-cols-2 gap-2">
+                    <button
+                        v-for="cultivo in opcionesCultivo"
+                        :key="cultivo.valor"
+                        type="button"
+                        @click="seleccionarCultivo(cultivo.valor)"
+                        class="min-h-10 rounded-lg border px-3 py-2 text-left text-sm font-medium transition-colors"
+                        :class="
+                            cultivoSeleccionado === cultivo.valor
+                                ? 'border-green-600 bg-green-50 text-green-700 dark:border-green-500 dark:bg-green-950/30 dark:text-green-300'
+                                : 'border-gray-300 bg-white text-gray-700 hover:border-green-500 hover:text-green-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-green-500 dark:hover:text-green-300'
+                        "
+                    >
+                        {{ cultivo.etiqueta }}
+                    </button>
+                </div>
+
+                <div v-if="necesitaVariante" class="ml-10 rounded-lg border border-gray-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
+                    <p class="text-xs font-medium text-gray-500 dark:text-zinc-400">
+                        Selecciona una variante:
+                    </p>
+                    <div class="mt-2 grid grid-cols-2 gap-2">
+                        <button
+                            v-for="variante in opcionesVariante"
+                            :key="variante.valor"
+                            type="button"
+                            @click="seleccionarVariante(variante.valor)"
+                            class="min-h-10 rounded-lg border px-3 py-2 text-left text-sm font-medium transition-colors"
+                            :class="
+                                varianteSeleccionada === variante.valor
+                                    ? 'border-green-600 bg-green-50 text-green-700 dark:border-green-500 dark:bg-green-950/30 dark:text-green-300'
+                                    : 'border-gray-300 bg-white text-gray-700 hover:border-green-500 hover:text-green-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-green-500 dark:hover:text-green-300'
+                            "
+                        >
+                            {{ variante.etiqueta }}
+                        </button>
+                    </div>
+                </div>
+
+                <div v-if="seleccionGuiadaCompleta" class="flex items-end gap-2">
+                    <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/40">
+                        <Bot class="h-5 w-5 text-green-700 dark:text-green-400" />
+                    </div>
+                    <div class="rounded-2xl rounded-bl-none border border-sidebar-border/70 bg-white px-4 py-2 text-sm text-gray-900 shadow-sm dark:border-sidebar-border dark:bg-zinc-900 dark:text-zinc-100">
+                        <p v-if="etiquetaSeleccionGuiada" class="font-medium text-green-700 dark:text-green-300">
+                            Perfecto, trabajaremos con {{ etiquetaSeleccionGuiada }}.
+                        </p>
+                        <p class="mt-1">
+                            Cuéntame qué problema observas y, si puedes, sube una foto.
+                        </p>
+                    </div>
+                </div>
             </div>
 
             <div
@@ -224,7 +415,11 @@ const enviarMensaje = () => {
 
                 <!-- Resultado del análisis visual (debajo del mensaje del usuario con imágenes) -->
                 <div
-                    v-if="mensaje.rol === 'usuario' && mensaje.resultado_analisis"
+                    v-if="
+                        mensaje.rol === 'usuario' &&
+                        mensaje.resultado_analisis &&
+                        esResultadoSoportado(mensaje.resultado_analisis)
+                    "
                     class="mt-2 max-w-[85%] md:max-w-[70%] w-full"
                 >
                     <div class="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-xs dark:border-green-900/40 dark:bg-green-950/30">
@@ -238,7 +433,10 @@ const enviarMensaje = () => {
                             <span v-if="mensaje.resultado_analisis.nivel_gravedad" :class="colorGravedad(mensaje.resultado_analisis.nivel_gravedad)">
                                 ⚠️ <strong>Gravedad:</strong> {{ etiquetaGravedad(mensaje.resultado_analisis.nivel_gravedad) }}
                             </span>
-                            <span class="text-gray-500 dark:text-zinc-400">
+                            <span
+                                v-if="mostrarConfianza(mensaje.resultado_analisis)"
+                                class="text-gray-500 dark:text-zinc-400"
+                            >
                                 Confianza: {{ mensaje.resultado_analisis.nivel_confianza }}%
                             </span>
                         </div>
@@ -258,6 +456,54 @@ const enviarMensaje = () => {
         <!-- Input fijo al fondo -->
         <div class="border-t border-sidebar-border/70 bg-white p-4 dark:border-sidebar-border dark:bg-zinc-900">
             <div class="mx-auto max-w-4xl">
+                <div v-if="mostrarReorientacionCultivos" class="mb-3 rounded-lg border border-green-200 bg-green-50 p-3 dark:border-green-900/40 dark:bg-green-950/20">
+                    <p class="text-xs font-medium text-green-800 dark:text-green-300">
+                        Selecciona uno de los cultivos soportados:
+                    </p>
+                    <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                        <button
+                            v-for="cultivo in opcionesCultivo"
+                            :key="`reorientacion-${cultivo.valor}`"
+                            type="button"
+                            @click="seleccionarCultivo(cultivo.valor)"
+                            class="min-h-10 rounded-lg border px-3 py-2 text-left text-sm font-medium transition-colors"
+                            :class="
+                                cultivoSeleccionado === cultivo.valor
+                                    ? 'border-green-600 bg-green-100 text-green-800 dark:border-green-500 dark:bg-green-950/40 dark:text-green-200'
+                                    : 'border-gray-300 bg-white text-gray-700 hover:border-green-500 hover:text-green-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-green-500 dark:hover:text-green-300'
+                            "
+                        >
+                            {{ cultivo.etiqueta }}
+                        </button>
+                    </div>
+
+                    <div v-if="necesitaVariante" class="mt-2 rounded-lg border border-gray-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900">
+                        <p class="text-xs font-medium text-gray-500 dark:text-zinc-400">
+                            Selecciona una variante:
+                        </p>
+                        <div class="mt-2 grid grid-cols-2 gap-2">
+                            <button
+                                v-for="variante in opcionesVariante"
+                                :key="`reorientacion-variante-${variante.valor}`"
+                                type="button"
+                                @click="seleccionarVariante(variante.valor)"
+                                class="min-h-10 rounded-lg border px-3 py-2 text-left text-sm font-medium transition-colors"
+                                :class="
+                                    varianteSeleccionada === variante.valor
+                                        ? 'border-green-600 bg-green-50 text-green-700 dark:border-green-500 dark:bg-green-950/30 dark:text-green-300'
+                                        : 'border-gray-300 bg-white text-gray-700 hover:border-green-500 hover:text-green-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-green-500 dark:hover:text-green-300'
+                                "
+                            >
+                                {{ variante.etiqueta }}
+                            </button>
+                        </div>
+                    </div>
+
+                    <p v-if="seleccionGuiadaCompleta" class="mt-2 text-xs text-green-800 dark:text-green-300">
+                        Cuéntame qué problema observas y, si puedes, sube una foto.
+                    </p>
+                </div>
+
                 <!-- Previsualización de imágenes seleccionadas -->
                 <div v-if="previsualizaciones.length > 0" class="mb-2 flex flex-wrap gap-2">
                     <div
@@ -300,7 +546,11 @@ const enviarMensaje = () => {
                     <input
                         v-model="form.contenido"
                         type="text"
-                        placeholder="Ej: Mi maiz amarillo tiene manchas en las hojas..."
+                        :placeholder="
+                            seleccionGuiadaCompleta && etiquetaSeleccionGuiada
+                                ? `Ej: En ${etiquetaSeleccionGuiada.toLowerCase()} veo hojas con manchas...`
+                                : 'Escribe tu mensaje o adjunta una imagen...'
+                        "
                         maxlength="5000"
                         enterkeyhint="send"
                         aria-label="Mensaje para AgroAsistente GT"
