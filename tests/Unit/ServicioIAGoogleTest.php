@@ -69,10 +69,10 @@ test('servicio ia extrae el texto final de gemini', function () {
     $conversacion->mensajes()->create([
         'user_id' => $conversacion->user_id,
         'rol' => 'usuario',
-        'contenido' => 'Tengo hongos en tomate',
+        'contenido' => 'Tengo hongos en melon',
     ]);
 
-    $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Tengo hongos en tomate', $conversacion);
+    $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Tengo hongos en melon', $conversacion);
 
     expect($respuesta)->toBe("Monitorea humedad y evita exceso de riego.\nSi aparecen lesiones nuevas, consulta con un tecnico local.");
 });
@@ -99,7 +99,7 @@ test('servicio ia limpia markdown crudo y limita bloques largos en la respuesta'
 
     $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
 
-    $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Mi tomate tiene puntitos blancos', $conversacion);
+    $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Mi frijol tiene puntitos blancos', $conversacion);
 
     expect($respuesta)->toBe("Probablemente es mosca blanca.\nRevisa el enves hoy.\nEvita mojar demasiado.\n¿Cuantas hojas tienen puntitos?");
 });
@@ -120,7 +120,7 @@ test('servicio ia instruye respuestas muy breves para mensajes cortos', function
                     [
                         'content' => [
                             'parts' => [
-                                ['text' => '¿Necesitas ayuda con plaga, enfermedad o manejo del tomate?'],
+                                ['text' => '¿Necesitas ayuda con plaga, enfermedad o manejo del maiz?'],
                             ],
                         ],
                     ],
@@ -131,9 +131,9 @@ test('servicio ia instruye respuestas muy breves para mensajes cortos', function
 
     $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
 
-    $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('tomate', $conversacion);
+    $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('maiz', $conversacion);
 
-    expect($respuesta)->toBe('¿Necesitas ayuda con plaga, enfermedad o manejo del tomate?');
+    expect($respuesta)->toBe('¿Necesitas ayuda con plaga, enfermedad o manejo del maiz?');
 });
 
 test('servicio ia envia el historial completo de la conversacion', function () {
@@ -294,9 +294,9 @@ test('servicio ia devuelve mensaje temporal cuando hay timeout o falla de red', 
 
     $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
 
-    $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Consulta sobre tomate', $conversacion);
+    $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Consulta sobre sandia', $conversacion);
 
-    expect($respuesta)->toBe('El servicio de IA esta temporalmente ocupado. Intenta de nuevo en breve.');
+    expect($respuesta)->toBe('El servicio de IA no respondio a tiempo o esta temporalmente inestable. Intenta de nuevo en breve.');
 
     Log::shouldHaveReceived('warning')
         ->once()
@@ -326,7 +326,7 @@ test('servicio ia devuelve mensaje generico cuando el proveedor falla', function
 
     $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Consulta sobre frijol', $conversacion);
 
-    expect($respuesta)->toBe('No pude obtener una respuesta del asistente en este momento. Intenta de nuevo en breve.');
+    expect($respuesta)->toBe('No pude obtener una respuesta de Gemini en este momento. Intenta de nuevo en breve.');
 });
 
 test('analizarImagenes sin api key devuelve fallback con requiere_asesor_humano true', function () {
@@ -378,7 +378,7 @@ test('analizarImagenes parsea correctamente json valido de gemini', function () 
         ['mime_type' => 'image/jpeg', 'data' => base64_encode('fake')],
     ]);
 
-    expect($resultado['cultivo_detectado'])->toBe('Maiz')
+    expect($resultado['cultivo_detectado'])->toBe('maiz')
         ->and($resultado['problema_detectado'])->toBe('Pudricion de raiz')
         ->and($resultado['nivel_confianza'])->toBe(72)
         ->and($resultado['nivel_gravedad'])->toBe('medio')
@@ -435,7 +435,7 @@ test('analizarImagenes marca requiere_asesor_humano true cuando gravedad es alta
                 'content' => [
                     'parts' => [[
                         'text' => json_encode([
-                            'cultivo_detectado' => 'Tomate',
+                            'cultivo_detectado' => 'Sandia',
                             'problema_detectado' => 'Virus del mosaico',
                             'nivel_confianza' => 80,
                             'nivel_gravedad' => 'alto',
@@ -458,4 +458,41 @@ test('analizarImagenes marca requiere_asesor_humano true cuando gravedad es alta
 
     expect($resultado['requiere_asesor_humano'])->toBeTrue()
         ->and($resultado['nivel_gravedad'])->toBe('alto');
+});
+
+test('analizarImagenes deja cultivo_detectado en null cuando no coincide con catalogo vigente', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-test-model');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => Http::response([
+            'candidates' => [[
+                'content' => [
+                    'parts' => [[
+                        'text' => json_encode([
+                            'cultivo_detectado' => 'Aguacate',
+                            'problema_detectado' => 'Mancha foliar',
+                            'nivel_confianza' => 82,
+                            'nivel_gravedad' => 'medio',
+                            'accion_sugerida' => 'Monitorear lote.',
+                            'requiere_asesor_humano' => false,
+                            'respuesta_texto' => 'Se observa mancha foliar en hojas.',
+                        ]),
+                    ]],
+                ],
+            ]],
+        ]),
+    ]);
+
+    $servicio = app(ServicioIAGoogle::class);
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+
+    $resultado = $servicio->analizarImagenes('revisa', $conversacion, [
+        ['mime_type' => 'image/jpeg', 'data' => base64_encode('fake')],
+    ]);
+
+    expect($resultado['cultivo_detectado'])->toBeNull()
+        ->and($resultado['problema_detectado'])->toBe('Mancha foliar');
 });

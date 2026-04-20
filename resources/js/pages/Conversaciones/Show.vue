@@ -4,6 +4,7 @@ import { ChevronLeft, Send, User, Bot, Paperclip, X, ImageIcon, AlertTriangle } 
 import { computed, watchEffect, ref, onMounted } from 'vue';
 import { index, show } from '@/routes/conversaciones';
 import { store as storeMensaje } from '@/routes/conversaciones/mensajes';
+import imagenes from '@/routes/imagenes';
 
 type ImagenMensaje = {
     id: number;
@@ -82,11 +83,18 @@ onMounted(() => {
 
 const seleccionarImagenes = (event: Event) => {
     const input = event.target as HTMLInputElement;
-    if (!input.files) return;
+
+    if (!input.files) {
+        return;
+    }
 
     const nuevos = Array.from(input.files).slice(0, 5 - form.imagenes.length);
+
     for (const archivo of nuevos) {
-        if (form.imagenes.length >= 5) break;
+        if (form.imagenes.length >= 5) {
+            break;
+        }
+
         form.imagenes.push(archivo);
         const lector = new FileReader();
         lector.onload = (e) => {
@@ -94,6 +102,7 @@ const seleccionarImagenes = (event: Event) => {
         };
         lector.readAsDataURL(archivo);
     }
+
     input.value = '';
 };
 
@@ -102,23 +111,33 @@ const quitarImagen = (indice: number) => {
     previsualizaciones.value.splice(indice, 1);
 };
 
-const urlImagen = (imagenId: number) => `/imagenes/${imagenId}`;
+const urlImagen = (imagenId: number) => imagenes.ver.url({ imagenMensaje: imagenId });
 
 const etiquetaGravedad = (nivel: string | null) => {
     const etiquetas: Record<string, string> = { bajo: 'Baja', medio: 'Media', alto: 'Alta' };
+
     return nivel ? etiquetas[nivel] ?? nivel : null;
 };
 
 const colorGravedad = (nivel: string | null) => {
-    if (nivel === 'alto') return 'text-red-600 dark:text-red-400';
-    if (nivel === 'medio') return 'text-yellow-600 dark:text-yellow-400';
+    if (nivel === 'alto') {
+        return 'text-red-600 dark:text-red-400';
+    }
+
+    if (nivel === 'medio') {
+        return 'text-yellow-600 dark:text-yellow-400';
+    }
+
     return 'text-green-600 dark:text-green-400';
 };
 
 const enviarMensaje = () => {
     const tieneContenido = form.contenido.trim() !== '';
     const tieneImagenes = form.imagenes.length > 0;
-    if ((!tieneContenido && !tieneImagenes) || form.processing) return;
+
+    if ((!tieneContenido && !tieneImagenes) || form.processing) {
+        return;
+    }
 
     form.post(storeMensaje.url({ conversacion: props.conversacion.id }), {
         forceFormData: true,
@@ -150,8 +169,13 @@ const enviarMensaje = () => {
         <div ref="scrollContainer" class="flex-1 overflow-y-auto p-4 space-y-4">
             <div v-if="conversacion.mensajes.length === 0" class="flex flex-col items-center justify-center h-full text-center">
                 <Bot class="h-12 w-12 text-green-600/50 mb-4" />
-                <p class="text-sm font-medium text-gray-500 dark:text-zinc-400">Cuéntame el cultivo y el problema.</p>
-                <p class="text-xs text-gray-400 dark:text-zinc-500 mt-1">También puedes adjuntar una foto del cultivo o la plaga.</p>
+                <p class="text-sm font-medium text-gray-500 dark:text-zinc-400">Cuentame el cultivo y el problema.</p>
+                <p class="mt-1 text-xs text-gray-400 dark:text-zinc-500">
+                    Cultivos vigentes: cafe, melon, sandia, maiz y frijol.
+                </p>
+                <p class="mt-1 text-xs text-gray-400 dark:text-zinc-500">
+                    Variantes: maiz blanco, maiz amarillo y frijol negro.
+                </p>
             </div>
 
             <div
@@ -276,7 +300,10 @@ const enviarMensaje = () => {
                     <input
                         v-model="form.contenido"
                         type="text"
-                        placeholder="Escribe tu mensaje o adjunta una imagen..."
+                        placeholder="Ej: Mi maiz amarillo tiene manchas en las hojas..."
+                        maxlength="5000"
+                        enterkeyhint="send"
+                        aria-label="Mensaje para AgroAsistente GT"
                         class="flex-1 rounded-full border border-gray-300 bg-gray-50 px-4 py-2 text-sm focus:border-green-600 focus:outline-none focus:ring-1 focus:ring-green-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:focus:border-green-500 dark:focus:ring-green-500"
                         :disabled="form.processing"
                         autofocus
@@ -290,7 +317,7 @@ const enviarMensaje = () => {
                     </button>
                 </form>
                 <p class="mt-2 text-center text-[10px] text-gray-400 dark:text-zinc-500">
-                    AgroAsistente GT puede cometer errores. Verifica la información importante.
+                    AgroAsistente GT puede cometer errores. Verifica informacion importante antes de aplicar una accion.
                 </p>
             </div>
         </div>

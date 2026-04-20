@@ -14,13 +14,13 @@ test('usuario puede enviar imagen adjunta al chat', function () {
 
     $servicioMock = Mockery::mock(ServicioIA::class);
     $servicioMock->shouldReceive('analizarImagenes')->once()->andReturn([
-        'cultivo_detectado' => 'Tomate',
+        'cultivo_detectado' => 'Sandia',
         'problema_detectado' => 'Tizón tardío',
         'nivel_confianza' => 78,
         'nivel_gravedad' => 'medio',
         'accion_sugerida' => 'Aplica fungicida cúprico.',
         'requiere_asesor_humano' => false,
-        'respuesta_texto' => 'Se observa probable tizón tardío en tomate. Aplica fungicida cúprico.',
+        'respuesta_texto' => 'Se observa probable tizón tardío en sandia. Aplica fungicida cúprico.',
     ]);
     $this->app->instance(ServicioIA::class, $servicioMock);
 
@@ -54,7 +54,7 @@ test('usuario puede enviar imagen adjunta al chat', function () {
 
     $resultado = $mensajeUsuario->resultadoAnalisis;
     expect($resultado)->not->toBeNull()
-        ->and($resultado->cultivo_detectado)->toBe('Tomate')
+        ->and($resultado->cultivo_detectado)->toBe('Sandia')
         ->and($resultado->problema_detectado)->toBe('Tizón tardío')
         ->and($resultado->nivel_confianza)->toBe(78)
         ->and($resultado->nivel_gravedad)->toBe('medio')

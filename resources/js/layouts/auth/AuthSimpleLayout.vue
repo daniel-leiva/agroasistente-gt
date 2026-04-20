@@ -10,34 +10,45 @@ defineProps<{
 </script>
 
 <template>
-    <div
-        class="flex min-h-svh flex-col items-center justify-center gap-6 bg-background p-6 md:p-10"
-    >
-        <div class="w-full max-w-sm">
-            <div class="flex flex-col gap-8">
-                <div class="flex flex-col items-center gap-4">
-                    <Link
-                        :href="home()"
-                        class="flex flex-col items-center gap-2 font-medium"
-                    >
-                        <div
-                            class="mb-1 flex h-9 w-9 items-center justify-center rounded-md"
-                        >
-                            <AppLogoIcon
-                                class="size-9 fill-current text-[var(--foreground)] dark:text-white"
-                            />
-                        </div>
-                        <span class="sr-only">{{ title }}</span>
-                    </Link>
-                    <div class="space-y-2 text-center">
-                        <h1 class="text-xl font-medium">{{ title }}</h1>
-                        <p class="text-center text-sm text-muted-foreground">
-                            {{ description }}
-                        </p>
-                    </div>
+    <div class="min-h-svh bg-gray-50 dark:bg-gray-950">
+        <div
+            class="mx-auto flex min-h-svh w-full max-w-md flex-col justify-center px-5 py-8 sm:px-6"
+        >
+            <Link
+                :href="home()"
+                class="mx-auto inline-flex items-center gap-2 text-sm font-semibold text-gray-900 transition-colors hover:text-green-700 dark:text-white dark:hover:text-green-400"
+            >
+                <div
+                    class="flex h-9 w-9 items-center justify-center rounded-md bg-green-600 text-white"
+                >
+                    <AppLogoIcon class="size-5 fill-current" />
                 </div>
+                AgroAsistente GT
+            </Link>
+
+            <div
+                class="mt-6 rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900 sm:p-7"
+            >
+                <div class="mb-5 space-y-2 text-center">
+                    <p
+                        class="mx-auto inline-flex rounded-full bg-green-50 px-3 py-1 text-xs font-medium text-green-700 dark:bg-green-950/40 dark:text-green-300"
+                    >
+                        Acceso seguro
+                    </p>
+                    <h1 class="text-2xl font-semibold tracking-tight text-gray-900 dark:text-white">
+                        {{ title }}
+                    </h1>
+                    <p class="text-sm text-gray-600 dark:text-gray-400">
+                        {{ description }}
+                    </p>
+                </div>
+
                 <slot />
             </div>
+
+            <p class="mt-4 text-center text-xs text-gray-500 dark:text-gray-500">
+                Chat, análisis de imágenes y herramientas agrícolas en una sola cuenta.
+            </p>
         </div>
     </div>
 </template>

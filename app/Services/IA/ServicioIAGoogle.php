@@ -15,7 +15,7 @@ class ServicioIAGoogle implements ServicioIA
     private const string PROMPT_DEL_SISTEMA = <<<'TEXT'
 Eres AgroAsistente GT, un asistente agricola practico para Guatemala.
 Responde solo sobre agricultura, cultivos, plagas, enfermedades, manejo del cultivo y uso del sistema.
-Prioriza maiz, frijol, tomate, papa y cafe.
+Prioriza cafe, melon, sandia, maiz y frijol.
 Tu tono debe ser claro, directo, cercano y profesional.
 Prioriza utilidad practica para el agricultor por encima de explicaciones largas.
 Responde en espanol simple y breve, pensando en lectura desde movil.
@@ -41,7 +41,7 @@ una hipotesis principal, una accion inmediata y 2 o 3 preguntas para confirmar.
 No presentes la sospecha como diagnostico definitivo.
 Evita redundancias en la redaccion; si dos ideas dicen lo mismo, usa la forma mas limpia y directa.
 Si la consulta es general sobre cultivo, responde corto, orienta primero segun etapa o problema y pide solo el contexto minimo necesario.
-Si el mensaje es muy corto o amplio, como "tomate", "maiz", "frijol" o "ayuda con plaga", responde en 1 o 2 frases cortas.
+Si el mensaje es muy corto o amplio, como "cafe", "melon", "sandia", "maiz", "frijol" o "ayuda con plaga", responde en 1 o 2 frases cortas.
 En esos casos, pide elegir entre pocas opciones utiles, por ejemplo etapa del cultivo, plaga, enfermedad o manejo.
 Si falta informacion importante, pide unicamente lo indispensable para orientar mejor.
 TEXT;
@@ -55,6 +55,10 @@ nivel_gravedad: "bajo", "medio" o "alto" segun la urgencia, o null si no aplica
 accion_sugerida: texto breve con la accion inmediata recomendada, en espanol simple, o null
 requiere_asesor_humano: true si la confianza es menor a 50, el caso parece grave o el problema no es claro; false en caso contrario
 respuesta_texto: respuesta en texto plano, breve, practica y en espanol, lista para mostrar en burbuja de chat; sin markdown, sin listas, sin asteriscos
+
+Usa como referencia principal estos cultivos del prototipo: cafe, melon, sandia, maiz y frijol.
+Si identificas variante, usa en cultivo_detectado: "maiz blanco", "maiz amarillo" o "frijol negro".
+Si no hay evidencia clara de esos cultivos, devuelve cultivo_detectado en null.
 
 Responde SOLO con el JSON, sin texto adicional, sin markdown, sin bloque de codigo.
 El JSON debe ser valido y parseable directamente.
@@ -156,7 +160,7 @@ TEXT;
         }
 
         return [
-            'cultivo_detectado' => isset($datos['cultivo_detectado']) && $datos['cultivo_detectado'] !== '' ? (string) $datos['cultivo_detectado'] : null,
+            'cultivo_detectado' => $this->normalizarCultivoDetectado(isset($datos['cultivo_detectado']) ? (string) $datos['cultivo_detectado'] : null),
             'problema_detectado' => isset($datos['problema_detectado']) && $datos['problema_detectado'] !== '' ? (string) $datos['problema_detectado'] : null,
             'nivel_confianza' => max(0, min(100, $confianza)),
             'nivel_gravedad' => $gravedad,
@@ -182,6 +186,56 @@ TEXT;
             'requiere_asesor_humano' => true,
             'respuesta_texto' => $mensaje,
         ];
+    }
+
+    protected function normalizarCultivoDetectado(?string $cultivoDetectado): ?string
+    {
+        if ($cultivoDetectado === null) {
+            return null;
+        }
+
+        $texto = trim($cultivoDetectado);
+        if ($texto === '') {
+            return null;
+        }
+
+        $textoNormalizado = $this->normalizarTextoParaComparacion($texto);
+        $catalogoPermitido = [
+            'maiz blanco' => 'maiz blanco',
+            'maiz amarillo' => 'maiz amarillo',
+            'frijol negro' => 'frijol negro',
+            'cafe' => 'cafe',
+            'melon' => 'melon',
+            'sandia' => 'sandia',
+            'maiz' => 'maiz',
+            'frijol' => 'frijol',
+        ];
+
+        foreach ($catalogoPermitido as $clave => $cultivoValido) {
+            if (str_contains($textoNormalizado, $clave)) {
+                return $cultivoValido;
+            }
+        }
+
+        return null;
+    }
+
+    protected function normalizarTextoParaComparacion(string $texto): string
+    {
+        $texto = mb_strtolower(trim($texto));
+        $texto = strtr($texto, [
+            'á' => 'a',
+            'é' => 'e',
+            'í' => 'i',
+            'ó' => 'o',
+            'ú' => 'u',
+            'ü' => 'u',
+            'ñ' => 'n',
+        ]);
+        $texto = preg_replace('/[^a-z0-9\s]/u', ' ', $texto) ?? $texto;
+        $texto = preg_replace('/\s+/u', ' ', $texto) ?? $texto;
+
+        return trim($texto);
     }
 
     public function generarRespuesta(string $mensajeUsuario, Conversacion $conversacion): string
