@@ -1,7 +1,7 @@
 ﻿<script setup lang="ts">
 import { Head, Link, setLayoutProps, useForm } from '@inertiajs/vue3';
 import { ChevronLeft, Send, User, Bot, Paperclip, X, ImageIcon, AlertTriangle } from 'lucide-vue-next';
-import { computed, watchEffect, ref, onMounted } from 'vue';
+import { computed, watch, watchEffect, ref, onMounted, onBeforeUnmount } from 'vue';
 import { index, show } from '@/routes/conversaciones';
 import { store as storeMensaje } from '@/routes/conversaciones/mensajes';
 import imagenes from '@/routes/imagenes';
@@ -36,6 +36,20 @@ type Conversacion = {
     titulo: string | null;
     estado: string;
     mensajes: Mensaje[];
+};
+
+type ImagenVisor = {
+    id: number;
+    src: string;
+    alt: string;
+    nombre: string;
+};
+
+type MensajeUsuarioRender = {
+    esEnriquecido: boolean;
+    etiquetaCultivo: string | null;
+    textoVisible: string;
+    esSoloImagen: boolean;
 };
 
 type CultivoClave = 'cafe' | 'melon' | 'sandia' | 'maiz' | 'frijol';
@@ -173,6 +187,11 @@ const mostrarReorientacionCultivos = computed(() => !esConversacionVacia.value &
 
 const previsualizaciones = ref<string[]>([]);
 const fileInputRef = ref<HTMLInputElement | null>(null);
+const imagenesConError = ref<Record<number, boolean>>({});
+const imagenVisor = ref<ImagenVisor | null>(null);
+const imagenVisorConError = ref(false);
+const overflowPrevioBody = ref('');
+const ultimoEnvio = ref<{ tieneTexto: boolean; tieneImagenes: boolean } | null>(null);
 
 const scrollContainer = ref<HTMLElement | null>(null);
 
@@ -182,21 +201,48 @@ const scrollToBottom = () => {
     }
 };
 
-onMounted(() => {
-    scrollToBottom();
-});
+const cerrarVisor = () => {
+    imagenVisor.value = null;
+    imagenVisorConError.value = false;
+};
+
+const abrirVisor = (imagen: ImagenMensaje) => {
+    imagenVisor.value = {
+        id: imagen.id,
+        src: urlImagen(imagen.id),
+        alt: altImagen(imagen),
+        nombre: imagen.nombre_original.trim() !== '' ? imagen.nombre_original : 'Imagen adjunta',
+    };
+    imagenVisorConError.value = false;
+};
 
 const seleccionarCultivo = (cultivo: CultivoClave) => {
     if (cultivoSeleccionado.value === cultivo) {
+        if (cultivo === 'frijol' && varianteSeleccionada.value === null) {
+            varianteSeleccionada.value = 'negro';
+        }
+
         return;
     }
 
     cultivoSeleccionado.value = cultivo;
+
+    if (cultivo === 'frijol') {
+        varianteSeleccionada.value = 'negro';
+
+        return;
+    }
+
     varianteSeleccionada.value = null;
 };
 
 const seleccionarVariante = (variante: VarianteClave) => {
     varianteSeleccionada.value = variante;
+};
+
+const limpiarSeleccionGuiada = () => {
+    cultivoSeleccionado.value = null;
+    varianteSeleccionada.value = null;
 };
 
 const seleccionarImagenes = (event: Event) => {
@@ -230,6 +276,65 @@ const quitarImagen = (indice: number) => {
 };
 
 const urlImagen = (imagenId: number) => imagenes.ver.url({ imagenMensaje: imagenId });
+
+const altImagen = (imagen: ImagenMensaje): string => {
+    const nombreOriginal = imagen.nombre_original.trim();
+
+    if (nombreOriginal !== '') {
+        return `Imagen adjunta: ${nombreOriginal}`;
+    }
+
+    return 'Imagen adjunta del chat';
+};
+
+const imagenCargada = (imagenId: number): boolean => {
+    return !imagenesConError.value[imagenId];
+};
+
+const marcarErrorImagen = (imagenId: number) => {
+    imagenesConError.value = {
+        ...imagenesConError.value,
+        [imagenId]: true,
+    };
+};
+
+const marcarErrorVisor = () => {
+    imagenVisorConError.value = true;
+};
+
+const manejarEscape = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && imagenVisor.value) {
+        cerrarVisor();
+    }
+};
+
+watch(imagenVisor, (valorActual) => {
+    if (typeof document === 'undefined') {
+        return;
+    }
+
+    if (valorActual) {
+        overflowPrevioBody.value = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+
+        return;
+    }
+
+    document.body.style.overflow = overflowPrevioBody.value;
+});
+
+onMounted(() => {
+    scrollToBottom();
+    window.addEventListener('keydown', manejarEscape);
+});
+
+onBeforeUnmount(() => {
+    window.removeEventListener('keydown', manejarEscape);
+
+    if (typeof document !== 'undefined') {
+        document.body.style.overflow = overflowPrevioBody.value;
+    }
+});
 
 const etiquetaGravedad = (nivel: string | null) => {
     const etiquetas: Record<string, string> = { bajo: 'Baja', medio: 'Media', alto: 'Alta' };
@@ -269,20 +374,218 @@ const mostrarConfianza = (resultado: ResultadoAnalisis): boolean => {
     return resultado.nivel_confianza > 0 && resultado.cultivo_detectado !== null && esResultadoSoportado(resultado);
 };
 
+const cacheRenderMensajeUsuario = new Map<string, MensajeUsuarioRender>();
+
+const formatearEtiquetaCultivo = (etiqueta: string): string => {
+    return etiqueta
+        .trim()
+        .split(/\s+/u)
+        .map((palabra) => {
+            if (palabra === '') {
+                return '';
+            }
+
+            return palabra.charAt(0).toLocaleUpperCase('es-GT') + palabra.slice(1);
+        })
+        .join(' ');
+};
+
+const obtenerRenderMensajeUsuario = (contenido: string): MensajeUsuarioRender => {
+    const contenidoLimpio = contenido.trim();
+
+    if (contenidoLimpio === '') {
+        return {
+            esEnriquecido: false,
+            etiquetaCultivo: null,
+            textoVisible: '',
+            esSoloImagen: false,
+        };
+    }
+
+    const cacheado = cacheRenderMensajeUsuario.get(contenidoLimpio);
+
+    if (cacheado) {
+        return cacheado;
+    }
+
+    const consultaMatch = contenidoLimpio.match(/^Cultivo seleccionado:\s*(.+?)\.\s*Consulta del usuario:\s*([\s\S]+)$/iu);
+
+    if (consultaMatch) {
+        const render: MensajeUsuarioRender = {
+            esEnriquecido: true,
+            etiquetaCultivo: formatearEtiquetaCultivo(consultaMatch[1]),
+            textoVisible: consultaMatch[2].trim(),
+            esSoloImagen: false,
+        };
+
+        cacheRenderMensajeUsuario.set(contenidoLimpio, render);
+
+        return render;
+    }
+
+    const imagenUnaMatch = contenidoLimpio.match(
+        /^Cultivo seleccionado:\s*(.+?)\.\s*El usuario adjunt[oó]\s+una imagen para an[aá]lisis\.\s*$/iu
+    );
+
+    if (imagenUnaMatch) {
+        const render: MensajeUsuarioRender = {
+            esEnriquecido: true,
+            etiquetaCultivo: formatearEtiquetaCultivo(imagenUnaMatch[1]),
+            textoVisible: 'Imagen adjunta para análisis',
+            esSoloImagen: true,
+        };
+
+        cacheRenderMensajeUsuario.set(contenidoLimpio, render);
+
+        return render;
+    }
+
+    const imagenVariasMatch = contenidoLimpio.match(
+        /^Cultivo seleccionado:\s*(.+?)\.\s*El usuario adjunt[oó]\s+(?:\d+|varias)\s+im[aá]genes para an[aá]lisis\.\s*$/iu
+    );
+
+    if (imagenVariasMatch) {
+        const render: MensajeUsuarioRender = {
+            esEnriquecido: true,
+            etiquetaCultivo: formatearEtiquetaCultivo(imagenVariasMatch[1]),
+            textoVisible: 'Imágenes adjuntas para análisis',
+            esSoloImagen: true,
+        };
+
+        cacheRenderMensajeUsuario.set(contenidoLimpio, render);
+
+        return render;
+    }
+
+    const normal: MensajeUsuarioRender = {
+        esEnriquecido: false,
+        etiquetaCultivo: null,
+        textoVisible: contenidoLimpio,
+        esSoloImagen: false,
+    };
+    cacheRenderMensajeUsuario.set(contenidoLimpio, normal);
+
+    return normal;
+};
+
+const mensajeUsuarioEsEnriquecido = (contenido: string): boolean => {
+    return obtenerRenderMensajeUsuario(contenido).esEnriquecido;
+};
+
+const etiquetaCultivoMensajeUsuario = (contenido: string): string | null => {
+    return obtenerRenderMensajeUsuario(contenido).etiquetaCultivo;
+};
+
+const textoVisibleMensajeUsuario = (contenido: string): string => {
+    return obtenerRenderMensajeUsuario(contenido).textoVisible;
+};
+
+const textoYaIncluyeContextoCultivo = (texto: string, etiquetaCultivo: string): boolean => {
+    const textoNormalizado = normalizarTexto(texto);
+    const cultivoNormalizado = normalizarTexto(etiquetaCultivo);
+
+    return textoNormalizado.includes('cultivo seleccionado') || textoNormalizado.includes(cultivoNormalizado);
+};
+
+const construirContenidoConContextoGuiado = (
+    contenidoOriginal: string,
+    tieneImagenes: boolean,
+    cantidadImagenes: number
+): string => {
+    const contenidoLimpio = contenidoOriginal.trim();
+    const etiquetaSeleccion = etiquetaSeleccionGuiada.value;
+
+    if (!etiquetaSeleccion) {
+        return contenidoLimpio;
+    }
+
+    const cultivoContexto = etiquetaSeleccion.toLowerCase();
+
+    if (contenidoLimpio !== '') {
+        if (textoYaIncluyeContextoCultivo(contenidoLimpio, cultivoContexto)) {
+            return contenidoLimpio;
+        }
+
+        return `Cultivo seleccionado: ${cultivoContexto}. Consulta del usuario: ${contenidoLimpio}`;
+    }
+
+    if (tieneImagenes) {
+        if (cantidadImagenes > 1) {
+            return `Cultivo seleccionado: ${cultivoContexto}. El usuario adjuntó ${cantidadImagenes} imágenes para análisis.`;
+        }
+
+        return `Cultivo seleccionado: ${cultivoContexto}. El usuario adjuntó una imagen para análisis.`;
+    }
+
+    return contenidoLimpio;
+};
+
+const textoIndicadorProcesando = computed(() => {
+    if (!form.processing) {
+        return '';
+    }
+
+    if (ultimoEnvio.value?.tieneImagenes && ultimoEnvio.value?.tieneTexto) {
+        return 'Analizando imagen y consulta...';
+    }
+
+    if (ultimoEnvio.value?.tieneImagenes) {
+        return 'Analizando imagen...';
+    }
+
+    return 'Analizando tu consulta...';
+});
+
 const enviarMensaje = () => {
-    const tieneContenido = form.contenido.trim() !== '';
+    const contenidoOriginal = form.contenido;
+    const contenidoLimpio = contenidoOriginal.trim();
+    const tieneContenido = contenidoLimpio !== '';
     const tieneImagenes = form.imagenes.length > 0;
 
     if ((!tieneContenido && !tieneImagenes) || form.processing) {
         return;
     }
 
+    const contenidoParaEnviar = construirContenidoConContextoGuiado(
+        contenidoOriginal,
+        tieneImagenes,
+        form.imagenes.length
+    );
+    const contenidoFueEnriquecido = contenidoParaEnviar !== contenidoOriginal;
+
+    if (contenidoFueEnriquecido) {
+        form.contenido = contenidoParaEnviar;
+    }
+
+    ultimoEnvio.value = {
+        tieneTexto: tieneContenido,
+        tieneImagenes,
+    };
+
+    let envioExitoso = false;
+
     form.post(storeMensaje.url({ conversacion: props.conversacion.id }), {
         forceFormData: true,
         preserveScroll: true,
+        onStart: () => {
+            setTimeout(scrollToBottom, 0);
+        },
         onSuccess: () => {
+            envioExitoso = true;
             form.reset();
             previsualizaciones.value = [];
+            setTimeout(scrollToBottom, 100);
+        },
+        onError: () => {
+            if (contenidoFueEnriquecido) {
+                form.contenido = contenidoOriginal;
+            }
+        },
+        onFinish: () => {
+            if (!envioExitoso && contenidoFueEnriquecido) {
+                form.contenido = contenidoOriginal;
+            }
+
             setTimeout(scrollToBottom, 100);
         },
     });
@@ -391,20 +694,59 @@ const enviarMensaje = () => {
                         "
                     >
                         <!-- Imágenes adjuntas (mensajes del usuario) -->
-                        <div v-if="mensaje.imagenes && mensaje.imagenes.length > 0" class="mb-2 flex flex-wrap gap-2">
-                            <a
+                        <div
+                            v-if="mensaje.rol === 'usuario' && mensaje.imagenes && mensaje.imagenes.length > 0"
+                            class="mb-3 grid gap-2"
+                            :class="mensaje.imagenes.length === 1 ? 'grid-cols-1' : 'grid-cols-2 md:grid-cols-3'"
+                        >
+                            <div
                                 v-for="imagen in mensaje.imagenes"
                                 :key="imagen.id"
-                                :href="urlImagen(imagen.id)"
-                                target="_blank"
-                                class="flex items-center gap-1 rounded-lg bg-white/20 px-2 py-1 text-xs hover:bg-white/30"
+                                class="w-full max-w-[220px]"
                             >
-                                <ImageIcon class="h-3 w-3" />
-                                <span class="max-w-[120px] truncate">{{ imagen.nombre_original }}</span>
-                            </a>
+                                <button
+                                    v-if="imagenCargada(imagen.id)"
+                                    type="button"
+                                    @click="abrirVisor(imagen)"
+                                    class="block"
+                                >
+                                    <img
+                                        :src="urlImagen(imagen.id)"
+                                        :alt="altImagen(imagen)"
+                                        loading="lazy"
+                                        class="h-auto max-h-56 w-full rounded-xl border border-white/30 bg-white/10 object-cover"
+                                        @error="marcarErrorImagen(imagen.id)"
+                                    />
+                                </button>
+
+                                <button
+                                    v-else
+                                    type="button"
+                                    @click="abrirVisor(imagen)"
+                                    class="flex min-h-20 w-full items-center justify-center gap-2 rounded-xl border border-white/30 bg-black/10 px-3 py-2 text-xs hover:bg-black/15"
+                                >
+                                    <ImageIcon class="h-4 w-4 shrink-0" />
+                                    <span class="break-all text-left">{{ imagen.nombre_original || 'Intentar abrir imagen adjunta' }}</span>
+                                </button>
+
+                                <p class="mt-1 truncate text-[10px] text-white/80">
+                                    {{ imagen.nombre_original || 'Imagen adjunta' }}
+                                </p>
+                            </div>
                         </div>
 
-                        {{ mensaje.contenido }}
+                        <template v-if="mensaje.rol === 'usuario' && mensajeUsuarioEsEnriquecido(mensaje.contenido)">
+                            <p
+                                v-if="etiquetaCultivoMensajeUsuario(mensaje.contenido)"
+                                class="mb-1 inline-flex rounded-full border border-white/35 bg-white/20 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-white"
+                            >
+                                {{ etiquetaCultivoMensajeUsuario(mensaje.contenido) }}
+                            </p>
+                            <p>{{ textoVisibleMensajeUsuario(mensaje.contenido) }}</p>
+                        </template>
+                        <template v-else>
+                            {{ mensaje.contenido }}
+                        </template>
                     </div>
 
                     <!-- Avatar Usuario -->
@@ -450,6 +792,23 @@ const enviarMensaje = () => {
                 <span class="mt-1 text-[10px] text-gray-400 dark:text-zinc-500 px-10">
                     {{ mensaje.created_at }}
                 </span>
+            </div>
+
+            <div v-if="form.processing" class="flex flex-col items-start">
+                <div class="flex items-end gap-2 max-w-[85%] md:max-w-[70%]">
+                    <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/40">
+                        <Bot class="h-5 w-5 text-green-700 dark:text-green-400" />
+                    </div>
+
+                    <div class="rounded-2xl rounded-bl-none border border-sidebar-border/70 bg-white px-4 py-2 text-sm text-gray-900 shadow-sm dark:border-sidebar-border dark:bg-zinc-900 dark:text-zinc-100">
+                        <p>{{ textoIndicadorProcesando }}</p>
+                        <div class="mt-1 flex items-center gap-1.5">
+                            <span class="h-2 w-2 rounded-full bg-green-500/85 animate-bounce [animation-delay:-0.2s]" />
+                            <span class="h-2 w-2 rounded-full bg-green-500/85 animate-bounce [animation-delay:-0.1s]" />
+                            <span class="h-2 w-2 rounded-full bg-green-500/85 animate-bounce" />
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
 
@@ -502,6 +861,28 @@ const enviarMensaje = () => {
                     <p v-if="seleccionGuiadaCompleta" class="mt-2 text-xs text-green-800 dark:text-green-300">
                         Cuéntame qué problema observas y, si puedes, sube una foto.
                     </p>
+                </div>
+
+                <div
+                    v-if="etiquetaSeleccionGuiada"
+                    class="mb-3 flex items-start justify-between gap-3 rounded-lg border border-green-200 bg-green-50 p-3 dark:border-green-900/40 dark:bg-green-950/20"
+                >
+                    <div>
+                        <p class="text-xs font-medium text-green-800 dark:text-green-300">
+                            Cultivo seleccionado: {{ etiquetaSeleccionGuiada }}
+                        </p>
+                        <p class="mt-1 text-[11px] text-green-700/90 dark:text-green-300/90">
+                            Este contexto se enviará junto con tu consulta.
+                        </p>
+                    </div>
+
+                    <button
+                        type="button"
+                        @click="limpiarSeleccionGuiada"
+                        class="shrink-0 rounded-md border border-green-300 bg-white px-2.5 py-1 text-xs font-medium text-green-700 transition-colors hover:bg-green-100 dark:border-green-700 dark:bg-green-950/40 dark:text-green-300 dark:hover:bg-green-950/60"
+                    >
+                        Limpiar
+                    </button>
                 </div>
 
                 <!-- Previsualización de imágenes seleccionadas -->
@@ -569,6 +950,46 @@ const enviarMensaje = () => {
                 <p class="mt-2 text-center text-[10px] text-gray-400 dark:text-zinc-500">
                     AgroAsistente GT puede cometer errores. Verifica informacion importante antes de aplicar una accion.
                 </p>
+            </div>
+        </div>
+
+        <div
+            v-if="imagenVisor"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+            @click.self="cerrarVisor"
+        >
+            <div class="relative w-full max-w-4xl">
+                <button
+                    type="button"
+                    @click="cerrarVisor"
+                    class="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-white/30 bg-black/55 text-white hover:bg-black/75"
+                    aria-label="Cerrar visor de imagen"
+                >
+                    <X class="h-4 w-4" />
+                </button>
+
+                <div class="rounded-2xl bg-black/30 p-2">
+                    <img
+                        v-if="!imagenVisorConError"
+                        :src="imagenVisor.src"
+                        :alt="imagenVisor.alt"
+                        class="mx-auto max-h-[78vh] w-auto max-w-full rounded-xl object-contain"
+                        @error="marcarErrorVisor"
+                    />
+
+                    <div
+                        v-else
+                        class="flex min-h-52 flex-col items-center justify-center gap-2 rounded-xl border border-white/20 bg-black/40 px-4 py-6 text-center text-sm text-white"
+                    >
+                        <ImageIcon class="h-6 w-6" />
+                        <p>No se pudo cargar la imagen en el visor.</p>
+                        <p class="text-xs text-white/80">{{ imagenVisor.nombre }}</p>
+                    </div>
+
+                    <p class="mt-2 truncate px-2 text-center text-xs text-white/85">
+                        {{ imagenVisor.nombre }}
+                    </p>
+                </div>
             </div>
         </div>
     </div>
