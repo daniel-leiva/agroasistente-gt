@@ -38,6 +38,11 @@ class Mensaje extends Model
         return $this->hasMany(ImagenMensaje::class, 'mensaje_id');
     }
 
+    public function audios(): HasMany
+    {
+        return $this->hasMany(AudioMensaje::class, 'mensaje_id');
+    }
+
     public function resultadoAnalisis(): HasOne
     {
         return $this->hasOne(ResultadoAnalisisImagen::class, 'mensaje_id');

@@ -2,11 +2,18 @@
 import { Head, Link, setLayoutProps, useForm } from '@inertiajs/vue3';
 import { ChevronLeft, Send, User, Bot, Paperclip, X, ImageIcon, AlertTriangle, Mic, Square, Trash2 } from 'lucide-vue-next';
 import { computed, watch, watchEffect, ref, onMounted, onBeforeUnmount } from 'vue';
+import audios from '@/routes/audios';
 import { index, show } from '@/routes/conversaciones';
 import { store as storeMensaje } from '@/routes/conversaciones/mensajes';
 import imagenes from '@/routes/imagenes';
 
 type ImagenMensaje = {
+    id: number;
+    nombre_original: string;
+    tipo_mime: string;
+};
+
+type AudioMensaje = {
     id: number;
     nombre_original: string;
     tipo_mime: string;
@@ -28,6 +35,7 @@ type Mensaje = {
     contenido: string;
     created_at: string;
     imagenes: ImagenMensaje[];
+    audios: AudioMensaje[];
     resultado_analisis: ResultadoAnalisis | null;
 };
 
@@ -82,6 +90,7 @@ watchEffect(() => {
 const form = useForm({
     contenido: '',
     imagenes: [] as File[],
+    audio: null as File | null,
 });
 
 const esConversacionVacia = computed(() => props.conversacion.mensajes.length === 0);
@@ -192,9 +201,10 @@ const imagenesConError = ref<Record<number, boolean>>({});
 const imagenVisor = ref<ImagenVisor | null>(null);
 const imagenVisorConError = ref(false);
 const overflowPrevioBody = ref('');
-const ultimoEnvio = ref<{ tieneTexto: boolean; tieneImagenes: boolean } | null>(null);
+const ultimoEnvio = ref<{ tieneTexto: boolean; tieneImagenes: boolean; tieneAudio: boolean } | null>(null);
 const audioEstado = ref<AudioEstado>('inactivo');
 const mensajeAudio = ref('');
+const mensajeErrorEnvio = ref('');
 const audioTemporal = ref<{ blob: Blob; file: File; url: string; mimeType: string } | null>(null);
 const mediaRecorderRef = ref<MediaRecorder | null>(null);
 const mediaStreamRef = ref<MediaStream | null>(null);
@@ -205,6 +215,7 @@ const timeoutLimiteGrabacion = ref<ReturnType<typeof setTimeout> | null>(null);
 const cancelandoGrabacion = ref(false);
 
 const scrollContainer = ref<HTMLElement | null>(null);
+const montado = ref(false);
 const DURACION_MAXIMA_AUDIO_SEGUNDOS = 90;
 const MIME_TYPES_AUDIO_PREFERIDOS = [
     'audio/webm;codecs=opus',
@@ -215,6 +226,7 @@ const MIME_TYPES_AUDIO_PREFERIDOS = [
 
 const audioGrabando = computed(() => audioEstado.value === 'grabando');
 const audioListo = computed(() => audioEstado.value === 'grabacion_lista');
+const tieneAudioListo = computed(() => audioTemporal.value !== null);
 const duracionGrabacionFormateada = computed(() => formatearDuracion(tiempoGrabacionSegundos.value));
 const duracionMaximaAudioFormateada = computed(() => formatearDuracion(DURACION_MAXIMA_AUDIO_SEGUNDOS));
 const tamanoAudioFormateado = computed(() => {
@@ -515,33 +527,22 @@ const iniciarGrabacion = async () => {
 
     const compatibilidad = obtenerCompatibilidadGrabacion();
     const contextoSeguridad = obtenerContextoSeguridadMicrofono();
-    console.info('[AudioChat] Compatibilidad de grabación', {
-        mediaDevices: compatibilidad.mediaDevices,
-        getUserMedia: compatibilidad.getUserMedia,
-        MediaRecorder: compatibilidad.mediaRecorder,
-        isSecureContext: contextoSeguridad.isSecureContext,
-        protocol: contextoSeguridad.protocol,
-        hostname: contextoSeguridad.hostname,
-    });
 
     const sinGetUserMedia = !compatibilidad.getUserMedia;
     const sinMediaRecorder = !compatibilidad.mediaRecorder || !compatibilidad.mediaRecorderCtor;
 
     if (sinGetUserMedia || sinMediaRecorder) {
         audioEstado.value = 'error';
+
         if (sinGetUserMedia && !contextoSeguridad.esContextoSeguro) {
             mensajeAudio.value = 'Para grabar audio, abre la aplicación con HTTPS o localhost.';
-            console.warn('[AudioChat] Grabación bloqueada por contexto no seguro.', contextoSeguridad);
         } else {
             mensajeAudio.value = 'Tu navegador no soporta grabación de audio.';
-            console.warn('[AudioChat] Soporte insuficiente para grabación de audio.', {
-                sinGetUserMedia,
-                sinMediaRecorder,
-            });
         }
 
         return;
     }
+
     const mediaRecorderCtor = compatibilidad.mediaRecorderCtor;
 
     if (!mediaRecorderCtor) {
@@ -554,6 +555,7 @@ const iniciarGrabacion = async () => {
     liberarAudioTemporal();
     partesAudio.value = [];
     mensajeAudio.value = '';
+    form.audio = null;
     cancelandoGrabacion.value = false;
     audioEstado.value = 'solicitando_permiso';
 
@@ -570,18 +572,9 @@ const iniciarGrabacion = async () => {
                 ? new mediaRecorderCtor(stream, { mimeType: mimeTypePreferido })
                 : new mediaRecorderCtor(stream);
         } catch (error) {
-            console.warn('[AudioChat] Falló la inicialización con MIME preferido, usando fallback sin mimeType.', {
-                mimeTypePreferido,
-                error,
-            });
             mimeTypeSeleccionado = undefined;
             mediaRecorder = new mediaRecorderCtor(stream);
         }
-
-        console.info('[AudioChat] MIME seleccionado para grabación', {
-            mimeTypePreferido,
-            mimeTypeSeleccionado: mimeTypeSeleccionado ?? 'fallback-sin-mime',
-        });
 
         mediaRecorderRef.value = mediaRecorder;
         partesAudio.value = [];
@@ -601,7 +594,6 @@ const iniciarGrabacion = async () => {
         mediaRecorder.onerror = (event) => {
             audioEstado.value = 'error';
             mensajeAudio.value = 'Ocurrió un error durante la grabación.';
-            console.error('[AudioChat] Error de MediaRecorder', event);
             detenerTemporizadoresGrabacion();
             detenerTracksMicrofono();
             mediaRecorderRef.value = null;
@@ -614,6 +606,7 @@ const iniciarGrabacion = async () => {
 
             if (cancelandoGrabacion.value) {
                 cancelandoGrabacion.value = false;
+
                 return;
             }
 
@@ -656,7 +649,6 @@ const iniciarGrabacion = async () => {
         mediaRecorderRef.value = null;
         audioEstado.value = 'error';
         mensajeAudio.value = mensajeErrorAudio(error);
-        console.error('[AudioChat] Error al iniciar grabación', error);
     }
 };
 
@@ -676,6 +668,7 @@ const cancelarGrabacion = () => {
         detenerTracksMicrofono();
         mediaRecorderRef.value = null;
         partesAudio.value = [];
+        form.audio = null;
 
         return;
     }
@@ -692,6 +685,7 @@ const cancelarGrabacion = () => {
     }
 
     mediaRecorderRef.value = null;
+    form.audio = null;
     audioEstado.value = 'cancelado';
     mensajeAudio.value = 'Grabación cancelada.';
 };
@@ -700,11 +694,13 @@ const eliminarGrabacion = () => {
     liberarAudioTemporal();
     partesAudio.value = [];
     tiempoGrabacionSegundos.value = 0;
+    form.audio = null;
     audioEstado.value = 'inactivo';
     mensajeAudio.value = '';
 };
 
 const urlImagen = (imagenId: number) => imagenes.ver.url({ imagenMensaje: imagenId });
+const urlAudio = (audioId: number) => audios.ver.url({ audioMensaje: audioId });
 
 const altImagen = (imagen: ImagenMensaje): string => {
     const nombreOriginal = imagen.nombre_original.trim();
@@ -753,16 +749,19 @@ watch(imagenVisor, (valorActual) => {
 });
 
 onMounted(() => {
+    montado.value = true;
     scrollToBottom();
     window.addEventListener('keydown', manejarEscape);
 });
 
 onBeforeUnmount(() => {
     window.removeEventListener('keydown', manejarEscape);
+
     if (mediaRecorderRef.value && mediaRecorderRef.value.state !== 'inactive') {
         cancelandoGrabacion.value = true;
         mediaRecorderRef.value.stop();
     }
+
     detenerTemporizadoresGrabacion();
     detenerTracksMicrofono();
     liberarAudioTemporal();
@@ -969,18 +968,51 @@ const textoIndicadorProcesando = computed(() => {
         return 'Analizando imagen...';
     }
 
+    if (ultimoEnvio.value?.tieneAudio && !ultimoEnvio.value?.tieneTexto) {
+        return 'Enviando audio...';
+    }
+
+    if (ultimoEnvio.value?.tieneAudio && ultimoEnvio.value?.tieneTexto) {
+        return 'Enviando audio y consulta...';
+    }
+
     return 'Analizando tu consulta...';
 });
+
+const primerMensajeError = (errors: Record<string, string | string[] | undefined>): string | null => {
+    const claves = ['audio', 'contenido', 'imagenes', 'imagenes.0'];
+
+    for (const clave of claves) {
+        const valor = errors[clave];
+
+        if (typeof valor === 'string' && valor.trim() !== '') {
+            return valor;
+        }
+
+        if (Array.isArray(valor) && valor.length > 0) {
+            const primerValor = valor[0];
+
+            if (typeof primerValor === 'string' && primerValor.trim() !== '') {
+                return primerValor;
+            }
+        }
+    }
+
+    return null;
+};
 
 const enviarMensaje = () => {
     const contenidoOriginal = form.contenido;
     const contenidoLimpio = contenidoOriginal.trim();
     const tieneContenido = contenidoLimpio !== '';
     const tieneImagenes = form.imagenes.length > 0;
+    const tieneAudio = audioTemporal.value !== null;
 
-    if ((!tieneContenido && !tieneImagenes) || form.processing) {
+    if ((!tieneContenido && !tieneImagenes && !tieneAudio) || form.processing) {
         return;
     }
+
+    mensajeErrorEnvio.value = '';
 
     const contenidoParaEnviar = construirContenidoConContextoGuiado(
         contenidoOriginal,
@@ -996,7 +1028,10 @@ const enviarMensaje = () => {
     ultimoEnvio.value = {
         tieneTexto: tieneContenido,
         tieneImagenes,
+        tieneAudio,
     };
+
+    form.audio = audioTemporal.value?.file ?? null;
 
     let envioExitoso = false;
 
@@ -1008,16 +1043,22 @@ const enviarMensaje = () => {
         },
         onSuccess: () => {
             envioExitoso = true;
+            mensajeErrorEnvio.value = '';
             form.reset();
             previsualizaciones.value = [];
+            eliminarGrabacion();
             setTimeout(scrollToBottom, 100);
         },
-        onError: () => {
+        onError: (errors) => {
+            mensajeErrorEnvio.value = primerMensajeError(errors) ?? 'No se pudo enviar el mensaje. Intenta nuevamente.';
+
             if (contenidoFueEnriquecido) {
                 form.contenido = contenidoOriginal;
             }
         },
         onFinish: () => {
+            ultimoEnvio.value = null;
+
             if (!envioExitoso && contenidoFueEnriquecido) {
                 form.contenido = contenidoOriginal;
             }
@@ -1169,6 +1210,30 @@ const enviarMensaje = () => {
                                     {{ imagen.nombre_original || 'Imagen adjunta' }}
                                 </p>
                             </div>
+                        </div>
+
+                        <div
+                            v-if="mensaje.rol === 'usuario' && mensaje.audios && mensaje.audios.length > 0"
+                            class="mb-3 space-y-2"
+                        >
+                            <div
+                                v-for="audio in mensaje.audios"
+                                :key="audio.id"
+                                class="rounded-xl border border-white/30 bg-white/10 p-2"
+                            >
+                                <audio
+                                    controls
+                                    preload="metadata"
+                                    :src="urlAudio(audio.id)"
+                                    class="h-10 w-full"
+                                />
+                                <p class="mt-1 truncate text-[10px] text-white/80">
+                                    {{ audio.nombre_original || 'Audio adjunto' }}
+                                </p>
+                            </div>
+                            <p class="text-[10px] text-white/80">
+                                Audio adjunto. Aún no será analizado por IA.
+                            </p>
                         </div>
 
                         <template v-if="mensaje.rol === 'usuario' && mensajeUsuarioEsEnriquecido(mensaje.contenido)">
@@ -1357,7 +1422,7 @@ const enviarMensaje = () => {
                             </button>
                         </div>
                         <p class="text-[11px] text-gray-500 dark:text-zinc-400">
-                            Esta grabación es local y aún no se enviará en esta fase.
+                            Audio adjunto. Aún no será analizado por IA.
                         </p>
                     </div>
                 </div>
@@ -1442,7 +1507,7 @@ const enviarMensaje = () => {
                         :placeholder="
                             seleccionGuiadaCompleta && etiquetaSeleccionGuiada
                                 ? `Ej: En ${etiquetaSeleccionGuiada.toLowerCase()} veo hojas con manchas...`
-                                : 'Escribe tu mensaje o adjunta una imagen...'
+                                : 'Escribe tu mensaje o adjunta una imagen o audio...'
                         "
                         maxlength="5000"
                         enterkeyhint="send"
@@ -1454,16 +1519,20 @@ const enviarMensaje = () => {
                     <button
                         type="submit"
                         :disabled="
+                            !montado ||
                             form.processing ||
                             audioGrabando ||
                             audioEstado === 'solicitando_permiso' ||
-                            (form.contenido.trim() === '' && form.imagenes.length === 0)
+                            (form.contenido.trim() === '' && form.imagenes.length === 0 && !tieneAudioListo)
                         "
                         class="flex h-10 w-10 items-center justify-center rounded-full bg-green-600 text-white transition-colors hover:bg-green-700 disabled:opacity-50"
                     >
                         <Send class="h-5 w-5" />
                     </button>
                 </form>
+                <p v-if="mensajeErrorEnvio" class="mt-2 text-center text-xs text-red-600 dark:text-red-400">
+                    {{ mensajeErrorEnvio }}
+                </p>
                 <p class="mt-2 text-center text-[10px] text-gray-400 dark:text-zinc-500">
                     AgroAsistente GT puede cometer errores. Verifica informacion importante antes de aplicar una accion.
                 </p>

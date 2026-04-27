@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Contracts\ServicioIA;
 use App\Enums\EstadoConversacion;
+use App\Models\AudioMensaje;
 use App\Models\Conversacion;
 use App\Models\ImagenMensaje;
 use App\Models\ResultadoAnalisisImagen;
@@ -53,7 +54,7 @@ class ConversacionController extends Controller
         return Inertia::render('Conversaciones/Show', [
             'conversacion' => $conversacion->load([
                 'mensajes' => function ($query) {
-                    $query->oldest()->with(['imagenes', 'resultadoAnalisis']);
+                    $query->oldest()->with(['imagenes', 'audios', 'resultadoAnalisis']);
                 },
             ]),
         ]);
@@ -69,26 +70,59 @@ class ConversacionController extends Controller
             'contenido' => 'nullable|string|max:5000',
             'imagenes' => 'nullable|array|max:5',
             'imagenes.*' => 'file|mimes:jpeg,jpg,png,webp|max:5120',
+            'audio' => [
+                'nullable',
+                'file',
+                'max:10240',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    if (! $value instanceof UploadedFile) {
+                        return;
+                    }
+
+                    if ($this->audioAdjuntoEsPermitido($value)) {
+                        return;
+                    }
+
+                    $fail('El audio adjunto no tiene un formato permitido.');
+                },
+            ],
         ]);
 
         $contenido = trim((string) ($validated['contenido'] ?? ''));
         $archivosImagenes = $request->file('imagenes', []);
+        $archivoAudio = $request->file('audio');
+        $tieneAudioAdjunto = $archivoAudio instanceof UploadedFile;
 
-        if ($contenido === '' && empty($archivosImagenes)) {
-            return back()->withErrors(['contenido' => 'Escribe un mensaje o adjunta al menos una imagen.']);
+        if ($contenido === '' && empty($archivosImagenes) && ! $tieneAudioAdjunto) {
+            return back()->withErrors(['contenido' => 'Escribe un mensaje o adjunta al menos una imagen o audio.']);
         }
 
         $rutasImagenesGuardadas = [];
+        $rutasAudiosGuardados = [];
 
         try {
-            DB::transaction(function () use ($request, $conversacion, $contenido, $archivosImagenes, &$rutasImagenesGuardadas): void {
+            DB::transaction(function () use ($request, $conversacion, $contenido, $archivosImagenes, $archivoAudio, &$rutasImagenesGuardadas, &$rutasAudiosGuardados): void {
+                $contenidoMensaje = $contenido;
+
+                if ($contenidoMensaje === '') {
+                    if (! empty($archivosImagenes)) {
+                        $contenidoMensaje = 'Imagen adjunta para analisis.';
+                    } elseif ($archivoAudio instanceof UploadedFile) {
+                        $contenidoMensaje = 'Audio adjunto. Aun no sera analizado por IA.';
+                    }
+                }
+
                 $mensajeUsuario = $conversacion->mensajes()->create([
                     'user_id' => $request->user()->id,
                     'rol' => 'usuario',
-                    'contenido' => $contenido !== '' ? $contenido : 'Imagen adjunta para análisis.',
+                    'contenido' => $contenidoMensaje,
                 ]);
 
                 $imagenesGuardadas = $this->guardarImagenes($mensajeUsuario->id, $archivosImagenes, $rutasImagenesGuardadas);
+
+                if ($archivoAudio instanceof UploadedFile) {
+                    $this->guardarAudio($mensajeUsuario->id, $archivoAudio, $rutasAudiosGuardados);
+                }
 
                 if (! empty($imagenesGuardadas)) {
                     $imagenesBase64 = $this->cargarImagenesBase64($imagenesGuardadas);
@@ -110,7 +144,7 @@ class ConversacionController extends Controller
                         'rol' => 'asistente',
                         'contenido' => $resultado['respuesta_texto'],
                     ]);
-                } else {
+                } elseif ($contenido !== '') {
                     $conversacion->mensajes()->create([
                         'user_id' => null,
                         'rol' => 'asistente',
@@ -121,6 +155,10 @@ class ConversacionController extends Controller
         } catch (Throwable $exception) {
             if (! empty($rutasImagenesGuardadas)) {
                 Storage::disk('private')->delete($rutasImagenesGuardadas);
+            }
+
+            if (! empty($rutasAudiosGuardados)) {
+                Storage::disk('private')->delete($rutasAudiosGuardados);
             }
 
             throw $exception;
@@ -145,6 +183,25 @@ class ConversacionController extends Controller
             $imagenMensaje->ruta_almacenamiento,
             $imagenMensaje->nombre_original,
             ['Content-Type' => $imagenMensaje->tipo_mime]
+        );
+    }
+
+    public function verAudio(Request $request, AudioMensaje $audioMensaje): StreamedResponse
+    {
+        $mensaje = $audioMensaje->mensaje;
+
+        if ((int) $mensaje->conversacion->user_id !== (int) $request->user()->id) {
+            abort(403);
+        }
+
+        if (! Storage::disk('private')->exists($audioMensaje->ruta_almacenamiento)) {
+            abort(404);
+        }
+
+        return Storage::disk('private')->response(
+            $audioMensaje->ruta_almacenamiento,
+            $audioMensaje->nombre_original,
+            ['Content-Type' => $audioMensaje->tipo_mime]
         );
     }
 
@@ -180,6 +237,71 @@ class ConversacionController extends Controller
         }
 
         return $guardadas;
+    }
+
+    /**
+     * @param  array<int, string>  $rutasGuardadas
+     */
+    private function guardarAudio(int $mensajeId, UploadedFile $archivo, array &$rutasGuardadas): AudioMensaje
+    {
+        $ruta = $archivo->store('audios_chat', 'private');
+
+        if ($ruta === false) {
+            throw new RuntimeException('No se pudo guardar el audio adjunto.');
+        }
+
+        $rutasGuardadas[] = $ruta;
+
+        return AudioMensaje::create([
+            'mensaje_id' => $mensajeId,
+            'ruta_almacenamiento' => $ruta,
+            'nombre_original' => $archivo->getClientOriginalName(),
+            'tipo_mime' => $archivo->getMimeType() ?? 'audio/webm',
+            'tamano_bytes' => $archivo->getSize(),
+            'duracion_segundos' => null,
+        ]);
+    }
+
+    private function audioAdjuntoEsPermitido(UploadedFile $archivo): bool
+    {
+        $mimeTypesPermitidos = [
+            'audio/webm',
+            'video/webm',
+            'audio/ogg',
+            'application/ogg',
+            'audio/mpeg',
+            'audio/mp3',
+            'audio/wav',
+            'audio/x-wav',
+            'audio/wave',
+            'audio/mp4',
+            'audio/aac',
+            'audio/x-m4a',
+        ];
+
+        $mimeTypesDetectados = array_filter([
+            $this->normalizarMimeType((string) $archivo->getMimeType()),
+            $this->normalizarMimeType((string) $archivo->getClientMimeType()),
+        ]);
+
+        foreach ($mimeTypesDetectados as $mimeTypeDetectado) {
+            if (in_array($mimeTypeDetectado, $mimeTypesPermitidos, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function normalizarMimeType(string $mimeType): string
+    {
+        $mimeTypeNormalizado = trim(strtolower($mimeType));
+
+        if ($mimeTypeNormalizado === '') {
+            return '';
+        }
+
+        return trim(explode(';', $mimeTypeNormalizado)[0]);
     }
 
     /**

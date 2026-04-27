@@ -15,6 +15,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('conversaciones/{conversacion}', [ConversacionController::class, 'show'])->name('conversaciones.show');
     Route::post('conversaciones/{conversacion}/mensajes', [ConversacionController::class, 'storeMensaje'])->name('conversaciones.mensajes.store');
     Route::get('imagenes/{imagenMensaje}', [ConversacionController::class, 'verImagen'])->name('imagenes.ver');
+    Route::get('audios/{audioMensaje}', [ConversacionController::class, 'verAudio'])->name('audios.ver');
 });
 
 require __DIR__.'/settings.php';
