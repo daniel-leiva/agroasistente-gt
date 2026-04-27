@@ -1,6 +1,6 @@
 ﻿<script setup lang="ts">
 import { Head, Link, setLayoutProps, useForm } from '@inertiajs/vue3';
-import { ChevronLeft, Send, User, Bot, Paperclip, X, ImageIcon, AlertTriangle } from 'lucide-vue-next';
+import { ChevronLeft, Send, User, Bot, Paperclip, X, ImageIcon, AlertTriangle, Mic, Square, Trash2 } from 'lucide-vue-next';
 import { computed, watch, watchEffect, ref, onMounted, onBeforeUnmount } from 'vue';
 import { index, show } from '@/routes/conversaciones';
 import { store as storeMensaje } from '@/routes/conversaciones/mensajes';
@@ -54,6 +54,7 @@ type MensajeUsuarioRender = {
 
 type CultivoClave = 'cafe' | 'melon' | 'sandia' | 'maiz' | 'frijol';
 type VarianteClave = 'blanco' | 'amarillo' | 'negro';
+type AudioEstado = 'inactivo' | 'solicitando_permiso' | 'grabando' | 'grabacion_lista' | 'error' | 'cancelado';
 
 const props = defineProps<{
     conversacion: Conversacion;
@@ -192,13 +193,245 @@ const imagenVisor = ref<ImagenVisor | null>(null);
 const imagenVisorConError = ref(false);
 const overflowPrevioBody = ref('');
 const ultimoEnvio = ref<{ tieneTexto: boolean; tieneImagenes: boolean } | null>(null);
+const audioEstado = ref<AudioEstado>('inactivo');
+const mensajeAudio = ref('');
+const audioTemporal = ref<{ blob: Blob; file: File; url: string; mimeType: string } | null>(null);
+const mediaRecorderRef = ref<MediaRecorder | null>(null);
+const mediaStreamRef = ref<MediaStream | null>(null);
+const partesAudio = ref<Blob[]>([]);
+const tiempoGrabacionSegundos = ref(0);
+const intervaloDuracionGrabacion = ref<ReturnType<typeof setInterval> | null>(null);
+const timeoutLimiteGrabacion = ref<ReturnType<typeof setTimeout> | null>(null);
+const cancelandoGrabacion = ref(false);
 
 const scrollContainer = ref<HTMLElement | null>(null);
+const DURACION_MAXIMA_AUDIO_SEGUNDOS = 90;
+const MIME_TYPES_AUDIO_PREFERIDOS = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/ogg;codecs=opus',
+    'audio/ogg',
+];
+
+const audioGrabando = computed(() => audioEstado.value === 'grabando');
+const audioListo = computed(() => audioEstado.value === 'grabacion_lista');
+const duracionGrabacionFormateada = computed(() => formatearDuracion(tiempoGrabacionSegundos.value));
+const duracionMaximaAudioFormateada = computed(() => formatearDuracion(DURACION_MAXIMA_AUDIO_SEGUNDOS));
+const tamanoAudioFormateado = computed(() => {
+    if (!audioTemporal.value) {
+        return null;
+    }
+
+    const tamanoBytes = audioTemporal.value.file.size;
+
+    if (tamanoBytes < 1024 * 1024) {
+        return `${Math.max(1, Math.round(tamanoBytes / 1024))} KB`;
+    }
+
+    return `${(tamanoBytes / (1024 * 1024)).toFixed(1)} MB`;
+});
+const puedeIniciarGrabacion = computed(() => {
+    return !form.processing && !audioGrabando.value && audioEstado.value !== 'solicitando_permiso';
+});
+const clasesEstadoAudio = computed(() => {
+    if (audioEstado.value === 'error') {
+        return 'border-red-200 bg-red-50 text-red-700 dark:border-red-900/40 dark:bg-red-950/20 dark:text-red-200';
+    }
+
+    if (audioEstado.value === 'grabando') {
+        return 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/20 dark:text-amber-200';
+    }
+
+    if (audioEstado.value === 'cancelado') {
+        return 'border-zinc-300 bg-zinc-50 text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900/40 dark:text-zinc-300';
+    }
+
+    return 'border-green-200 bg-green-50 text-green-800 dark:border-green-900/40 dark:bg-green-950/20 dark:text-green-200';
+});
+const tituloEstadoAudio = computed(() => {
+    if (audioEstado.value === 'solicitando_permiso') {
+        return 'Solicitando permiso de micrófono...';
+    }
+
+    if (audioEstado.value === 'grabando') {
+        return 'Grabando audio';
+    }
+
+    if (audioEstado.value === 'grabacion_lista') {
+        return 'Grabación lista';
+    }
+
+    if (audioEstado.value === 'error') {
+        return 'No se pudo grabar audio';
+    }
+
+    if (audioEstado.value === 'cancelado') {
+        return 'Grabación cancelada';
+    }
+
+    return '';
+});
 
 const scrollToBottom = () => {
     if (scrollContainer.value) {
         scrollContainer.value.scrollTop = scrollContainer.value.scrollHeight;
     }
+};
+
+const obtenerCompatibilidadGrabacion = (): {
+    mediaDevices: boolean;
+    getUserMedia: boolean;
+    mediaRecorder: boolean;
+    mediaRecorderCtor: typeof MediaRecorder | undefined;
+} => {
+    const mediaDevices = typeof navigator !== 'undefined' && !!navigator.mediaDevices;
+    const getUserMedia = mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function';
+    const mediaRecorderCtor = typeof globalThis !== 'undefined' ? globalThis.MediaRecorder : undefined;
+    const mediaRecorder = typeof mediaRecorderCtor !== 'undefined';
+
+    return {
+        mediaDevices,
+        getUserMedia,
+        mediaRecorder,
+        mediaRecorderCtor,
+    };
+};
+
+const obtenerContextoSeguridadMicrofono = (): {
+    isSecureContext: boolean;
+    protocol: string;
+    hostname: string;
+    esLocalhost: boolean;
+    esHttps: boolean;
+    esContextoSeguro: boolean;
+} => {
+    const protocol = typeof location !== 'undefined' ? location.protocol : '';
+    const hostname = typeof location !== 'undefined' ? location.hostname : '';
+    const esLocalhost = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]';
+    const esHttps = protocol === 'https:';
+    const isSecureContext = typeof window !== 'undefined' ? !!window.isSecureContext : false;
+    const esContextoSeguro = isSecureContext || esHttps || esLocalhost;
+
+    return {
+        isSecureContext,
+        protocol,
+        hostname,
+        esLocalhost,
+        esHttps,
+        esContextoSeguro,
+    };
+};
+
+const formatearDuracion = (segundosTotales: number): string => {
+    const minutos = Math.floor(segundosTotales / 60)
+        .toString()
+        .padStart(2, '0');
+    const segundos = Math.floor(segundosTotales % 60)
+        .toString()
+        .padStart(2, '0');
+
+    return `${minutos}:${segundos}`;
+};
+
+const obtenerExtensionAudio = (mimeType: string): string => {
+    if (mimeType.includes('webm')) {
+        return 'webm';
+    }
+
+    if (mimeType.includes('ogg')) {
+        return 'ogg';
+    }
+
+    if (mimeType.includes('mp4')) {
+        return 'm4a';
+    }
+
+    if (mimeType.includes('mpeg') || mimeType.includes('mp3')) {
+        return 'mp3';
+    }
+
+    return 'wav';
+};
+
+const obtenerMimeTypeGrabacion = (mediaRecorderCtor: typeof MediaRecorder | undefined): string | undefined => {
+    if (!mediaRecorderCtor) {
+        return undefined;
+    }
+
+    if (typeof mediaRecorderCtor.isTypeSupported !== 'function') {
+        return undefined;
+    }
+
+    return MIME_TYPES_AUDIO_PREFERIDOS.find((mimeType) => mediaRecorderCtor.isTypeSupported(mimeType));
+};
+
+const detenerTemporizadoresGrabacion = () => {
+    if (intervaloDuracionGrabacion.value !== null) {
+        clearInterval(intervaloDuracionGrabacion.value);
+        intervaloDuracionGrabacion.value = null;
+    }
+
+    if (timeoutLimiteGrabacion.value !== null) {
+        clearTimeout(timeoutLimiteGrabacion.value);
+        timeoutLimiteGrabacion.value = null;
+    }
+};
+
+const detenerTracksMicrofono = () => {
+    if (!mediaStreamRef.value) {
+        return;
+    }
+
+    for (const track of mediaStreamRef.value.getTracks()) {
+        track.stop();
+    }
+
+    mediaStreamRef.value = null;
+};
+
+const liberarAudioTemporal = () => {
+    if (!audioTemporal.value) {
+        return;
+    }
+
+    URL.revokeObjectURL(audioTemporal.value.url);
+    audioTemporal.value = null;
+};
+
+const iniciarTemporizadoresGrabacion = () => {
+    detenerTemporizadoresGrabacion();
+    tiempoGrabacionSegundos.value = 0;
+
+    intervaloDuracionGrabacion.value = setInterval(() => {
+        tiempoGrabacionSegundos.value += 1;
+    }, 1000);
+
+    timeoutLimiteGrabacion.value = setTimeout(() => {
+        if (!audioGrabando.value) {
+            return;
+        }
+
+        mensajeAudio.value = `Se alcanzó el límite de ${DURACION_MAXIMA_AUDIO_SEGUNDOS} segundos.`;
+        detenerGrabacion();
+    }, DURACION_MAXIMA_AUDIO_SEGUNDOS * 1000);
+};
+
+const mensajeErrorAudio = (error: unknown): string => {
+    if (error instanceof DOMException) {
+        if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
+            return 'No se concedió permiso para usar el micrófono.';
+        }
+
+        if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
+            return 'No se encontró un micrófono disponible.';
+        }
+
+        if (error.name === 'NotReadableError') {
+            return 'No fue posible acceder al micrófono en este momento.';
+        }
+    }
+
+    return 'Ocurrió un error inesperado al intentar grabar audio.';
 };
 
 const cerrarVisor = () => {
@@ -275,6 +508,202 @@ const quitarImagen = (indice: number) => {
     previsualizaciones.value.splice(indice, 1);
 };
 
+const iniciarGrabacion = async () => {
+    if (!puedeIniciarGrabacion.value) {
+        return;
+    }
+
+    const compatibilidad = obtenerCompatibilidadGrabacion();
+    const contextoSeguridad = obtenerContextoSeguridadMicrofono();
+    console.info('[AudioChat] Compatibilidad de grabación', {
+        mediaDevices: compatibilidad.mediaDevices,
+        getUserMedia: compatibilidad.getUserMedia,
+        MediaRecorder: compatibilidad.mediaRecorder,
+        isSecureContext: contextoSeguridad.isSecureContext,
+        protocol: contextoSeguridad.protocol,
+        hostname: contextoSeguridad.hostname,
+    });
+
+    const sinGetUserMedia = !compatibilidad.getUserMedia;
+    const sinMediaRecorder = !compatibilidad.mediaRecorder || !compatibilidad.mediaRecorderCtor;
+
+    if (sinGetUserMedia || sinMediaRecorder) {
+        audioEstado.value = 'error';
+        if (sinGetUserMedia && !contextoSeguridad.esContextoSeguro) {
+            mensajeAudio.value = 'Para grabar audio, abre la aplicación con HTTPS o localhost.';
+            console.warn('[AudioChat] Grabación bloqueada por contexto no seguro.', contextoSeguridad);
+        } else {
+            mensajeAudio.value = 'Tu navegador no soporta grabación de audio.';
+            console.warn('[AudioChat] Soporte insuficiente para grabación de audio.', {
+                sinGetUserMedia,
+                sinMediaRecorder,
+            });
+        }
+
+        return;
+    }
+    const mediaRecorderCtor = compatibilidad.mediaRecorderCtor;
+
+    if (!mediaRecorderCtor) {
+        audioEstado.value = 'error';
+        mensajeAudio.value = 'Tu navegador no soporta grabación de audio.';
+
+        return;
+    }
+
+    liberarAudioTemporal();
+    partesAudio.value = [];
+    mensajeAudio.value = '';
+    cancelandoGrabacion.value = false;
+    audioEstado.value = 'solicitando_permiso';
+
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaStreamRef.value = stream;
+
+        const mimeTypePreferido = obtenerMimeTypeGrabacion(compatibilidad.mediaRecorderCtor);
+        let mimeTypeSeleccionado: string | undefined = mimeTypePreferido;
+        let mediaRecorder: MediaRecorder;
+
+        try {
+            mediaRecorder = mimeTypePreferido
+                ? new mediaRecorderCtor(stream, { mimeType: mimeTypePreferido })
+                : new mediaRecorderCtor(stream);
+        } catch (error) {
+            console.warn('[AudioChat] Falló la inicialización con MIME preferido, usando fallback sin mimeType.', {
+                mimeTypePreferido,
+                error,
+            });
+            mimeTypeSeleccionado = undefined;
+            mediaRecorder = new mediaRecorderCtor(stream);
+        }
+
+        console.info('[AudioChat] MIME seleccionado para grabación', {
+            mimeTypePreferido,
+            mimeTypeSeleccionado: mimeTypeSeleccionado ?? 'fallback-sin-mime',
+        });
+
+        mediaRecorderRef.value = mediaRecorder;
+        partesAudio.value = [];
+
+        mediaRecorder.onstart = () => {
+            audioEstado.value = 'grabando';
+            mensajeAudio.value = '';
+            iniciarTemporizadoresGrabacion();
+        };
+
+        mediaRecorder.ondataavailable = (event: BlobEvent) => {
+            if (event.data.size > 0) {
+                partesAudio.value.push(event.data);
+            }
+        };
+
+        mediaRecorder.onerror = (event) => {
+            audioEstado.value = 'error';
+            mensajeAudio.value = 'Ocurrió un error durante la grabación.';
+            console.error('[AudioChat] Error de MediaRecorder', event);
+            detenerTemporizadoresGrabacion();
+            detenerTracksMicrofono();
+            mediaRecorderRef.value = null;
+        };
+
+        mediaRecorder.onstop = () => {
+            detenerTemporizadoresGrabacion();
+            detenerTracksMicrofono();
+            mediaRecorderRef.value = null;
+
+            if (cancelandoGrabacion.value) {
+                cancelandoGrabacion.value = false;
+                return;
+            }
+
+            if (partesAudio.value.length === 0) {
+                audioEstado.value = 'error';
+                mensajeAudio.value = 'No se pudo generar una grabación válida.';
+
+                return;
+            }
+
+            const tipoMime = mediaRecorder.mimeType || mimeTypeSeleccionado || 'audio/webm';
+            const blobAudio = new Blob(partesAudio.value, { type: tipoMime });
+
+            if (blobAudio.size === 0) {
+                audioEstado.value = 'error';
+                mensajeAudio.value = 'La grabación quedó vacía, intenta nuevamente.';
+
+                return;
+            }
+
+            const extension = obtenerExtensionAudio(tipoMime);
+            const archivoAudio = new File([blobAudio], `grabacion-${Date.now()}.${extension}`, { type: tipoMime });
+            const urlAudio = URL.createObjectURL(blobAudio);
+
+            audioTemporal.value = {
+                blob: blobAudio,
+                file: archivoAudio,
+                url: urlAudio,
+                mimeType: tipoMime,
+            };
+            audioEstado.value = 'grabacion_lista';
+            mensajeAudio.value = '';
+            partesAudio.value = [];
+        };
+
+        mediaRecorder.start(1000);
+    } catch (error) {
+        detenerTemporizadoresGrabacion();
+        detenerTracksMicrofono();
+        mediaRecorderRef.value = null;
+        audioEstado.value = 'error';
+        mensajeAudio.value = mensajeErrorAudio(error);
+        console.error('[AudioChat] Error al iniciar grabación', error);
+    }
+};
+
+const detenerGrabacion = () => {
+    if (!mediaRecorderRef.value || mediaRecorderRef.value.state !== 'recording') {
+        return;
+    }
+
+    mediaRecorderRef.value.stop();
+};
+
+const cancelarGrabacion = () => {
+    if (audioEstado.value === 'solicitando_permiso') {
+        audioEstado.value = 'cancelado';
+        mensajeAudio.value = 'Se canceló la solicitud de grabación.';
+        detenerTemporizadoresGrabacion();
+        detenerTracksMicrofono();
+        mediaRecorderRef.value = null;
+        partesAudio.value = [];
+
+        return;
+    }
+
+    cancelandoGrabacion.value = true;
+    detenerTemporizadoresGrabacion();
+    detenerTracksMicrofono();
+    partesAudio.value = [];
+    liberarAudioTemporal();
+    tiempoGrabacionSegundos.value = 0;
+
+    if (mediaRecorderRef.value && mediaRecorderRef.value.state !== 'inactive') {
+        mediaRecorderRef.value.stop();
+    }
+
+    mediaRecorderRef.value = null;
+    audioEstado.value = 'cancelado';
+    mensajeAudio.value = 'Grabación cancelada.';
+};
+
+const eliminarGrabacion = () => {
+    liberarAudioTemporal();
+    partesAudio.value = [];
+    tiempoGrabacionSegundos.value = 0;
+    audioEstado.value = 'inactivo';
+    mensajeAudio.value = '';
+};
+
 const urlImagen = (imagenId: number) => imagenes.ver.url({ imagenMensaje: imagenId });
 
 const altImagen = (imagen: ImagenMensaje): string => {
@@ -330,6 +759,13 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
     window.removeEventListener('keydown', manejarEscape);
+    if (mediaRecorderRef.value && mediaRecorderRef.value.state !== 'inactive') {
+        cancelandoGrabacion.value = true;
+        mediaRecorderRef.value.stop();
+    }
+    detenerTemporizadoresGrabacion();
+    detenerTracksMicrofono();
+    liberarAudioTemporal();
 
     if (typeof document !== 'undefined') {
         document.body.style.overflow = overflowPrevioBody.value;
@@ -885,6 +1321,47 @@ const enviarMensaje = () => {
                     </button>
                 </div>
 
+                <div
+                    v-if="audioEstado !== 'inactivo'"
+                    class="mb-2 rounded-lg border px-3 py-2 text-xs"
+                    :class="clasesEstadoAudio"
+                >
+                    <div class="flex items-center justify-between gap-2">
+                        <p class="font-medium">{{ tituloEstadoAudio }}</p>
+                        <p v-if="audioGrabando" class="font-semibold tabular-nums">
+                            {{ duracionGrabacionFormateada }} / {{ duracionMaximaAudioFormateada }}
+                        </p>
+                    </div>
+
+                    <p v-if="mensajeAudio" class="mt-1">{{ mensajeAudio }}</p>
+
+                    <div v-if="audioListo && audioTemporal" class="mt-2 space-y-2">
+                        <audio
+                            controls
+                            preload="metadata"
+                            :src="audioTemporal.url"
+                            class="h-10 w-full rounded-md"
+                        />
+                        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-600 dark:text-zinc-300">
+                            <p class="truncate">
+                                {{ audioTemporal.file.name }}
+                                <span v-if="tamanoAudioFormateado">· {{ tamanoAudioFormateado }}</span>
+                            </p>
+                            <button
+                                type="button"
+                                @click="eliminarGrabacion"
+                                class="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2 py-1 font-medium text-red-600 transition-colors hover:bg-red-50 dark:border-red-800 dark:bg-red-950/20 dark:text-red-300 dark:hover:bg-red-950/40"
+                            >
+                                <Trash2 class="h-3.5 w-3.5" />
+                                Eliminar
+                            </button>
+                        </div>
+                        <p class="text-[11px] text-gray-500 dark:text-zinc-400">
+                            Esta grabación es local y aún no se enviará en esta fase.
+                        </p>
+                    </div>
+                </div>
+
                 <!-- Previsualización de imágenes seleccionadas -->
                 <div v-if="previsualizaciones.length > 0" class="mb-2 flex flex-wrap gap-2">
                     <div
@@ -904,10 +1381,45 @@ const enviarMensaje = () => {
                 </div>
 
                 <form @submit.prevent="enviarMensaje" class="relative flex items-center gap-2">
+                    <template v-if="audioGrabando">
+                        <button
+                            type="button"
+                            @click="detenerGrabacion"
+                            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-amber-500 bg-amber-50 text-amber-700 transition-colors hover:bg-amber-100 dark:border-amber-600 dark:bg-amber-950/30 dark:text-amber-300 dark:hover:bg-amber-950/40"
+                            title="Detener grabación"
+                            aria-label="Detener grabación"
+                        >
+                            <Square class="h-4 w-4" />
+                        </button>
+                        <button
+                            type="button"
+                            @click="cancelarGrabacion"
+                            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-red-500 bg-red-50 text-red-600 transition-colors hover:bg-red-100 dark:border-red-700 dark:bg-red-950/30 dark:text-red-300 dark:hover:bg-red-950/40"
+                            title="Cancelar grabación"
+                            aria-label="Cancelar grabación"
+                        >
+                            <X class="h-4 w-4" />
+                        </button>
+                    </template>
+                    <button
+                        v-else
+                        type="button"
+                        :disabled="!puedeIniciarGrabacion"
+                        @click="iniciarGrabacion"
+                        class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-gray-300 text-gray-500 transition-colors hover:border-green-600 hover:text-green-600 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-400"
+                        :title="audioEstado === 'solicitando_permiso' ? 'Solicitando permiso de micrófono...' : 'Grabar audio'"
+                        aria-label="Grabar audio"
+                    >
+                        <Mic
+                            class="h-5 w-5"
+                            :class="audioEstado === 'solicitando_permiso' ? 'animate-pulse text-green-600 dark:text-green-400' : ''"
+                        />
+                    </button>
+
                     <!-- Botón adjuntar imagen -->
                     <button
                         type="button"
-                        :disabled="form.imagenes.length >= 5 || form.processing"
+                        :disabled="form.imagenes.length >= 5 || form.processing || audioGrabando || audioEstado === 'solicitando_permiso'"
                         @click="fileInputRef?.click()"
                         class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-gray-300 text-gray-500 transition-colors hover:border-green-600 hover:text-green-600 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-400"
                         title="Adjuntar imagen"
@@ -936,12 +1448,17 @@ const enviarMensaje = () => {
                         enterkeyhint="send"
                         aria-label="Mensaje para AgroAsistente GT"
                         class="flex-1 rounded-full border border-gray-300 bg-gray-50 px-4 py-2 text-sm focus:border-green-600 focus:outline-none focus:ring-1 focus:ring-green-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:focus:border-green-500 dark:focus:ring-green-500"
-                        :disabled="form.processing"
+                        :disabled="form.processing || audioEstado === 'solicitando_permiso'"
                         autofocus
                     />
                     <button
                         type="submit"
-                        :disabled="form.processing || (form.contenido.trim() === '' && form.imagenes.length === 0)"
+                        :disabled="
+                            form.processing ||
+                            audioGrabando ||
+                            audioEstado === 'solicitando_permiso' ||
+                            (form.contenido.trim() === '' && form.imagenes.length === 0)
+                        "
                         class="flex h-10 w-10 items-center justify-center rounded-full bg-green-600 text-white transition-colors hover:bg-green-700 disabled:opacity-50"
                     >
                         <Send class="h-5 w-5" />
