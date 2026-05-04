@@ -538,6 +538,7 @@ TEXT;
     {
         $mensajes = $conversacion->mensajes()
             ->oldest()
+            ->orderBy('id')
             ->get(['rol', 'contenido']);
 
         if ($mensajes->isEmpty()) {

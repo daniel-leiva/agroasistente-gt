@@ -3,15 +3,16 @@
 namespace App\Jobs;
 
 use App\Contracts\ServicioIA;
+use App\Jobs\Concerns\PreparaAudioParaIA;
 use App\Models\AudioMensaje;
 use App\Models\Mensaje;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Storage;
 use Throwable;
 
 class ProcesarAudioMensajeConIA implements ShouldQueue
 {
+    use PreparaAudioParaIA;
     use Queueable;
 
     public int $tries = 2;
@@ -49,15 +50,19 @@ class ProcesarAudioMensajeConIA implements ShouldQueue
                     ? trim($resultadoTranscripcion['error'])
                     : 'No pude transcribir el audio. Intenta grabarlo de nuevo con menos ruido.';
 
-                $this->marcarError($mensajeUsuario, $mensajeAsistente, 'Audio adjunto. '.$mensajeError, $mensajeError);
+                $this->marcarError($mensajeUsuario, $mensajeAsistente, $mensajeError);
 
                 return;
             }
 
             $transcripcion = trim($transcripcion);
-
+ 
+            $audioMensaje->update([
+                'transcripcion' => $transcripcion,
+            ]);
+ 
             $mensajeUsuario->update([
-                'contenido' => 'Transcripcion del audio: '.$transcripcion,
+                'contenido' => $this->limpiarContenidoUsuario($mensajeUsuario->contenido),
                 'estado_ia' => 'completado',
                 'error_ia' => null,
                 'procesado_ia_en' => now(),
@@ -87,7 +92,7 @@ class ProcesarAudioMensajeConIA implements ShouldQueue
             report($exception);
 
             $mensajeError = 'No pude procesar el audio en este momento. Intenta de nuevo en breve.';
-            $this->marcarError($mensajeUsuario, $mensajeAsistente, 'Audio adjunto. '.$mensajeError, $mensajeError);
+            $this->marcarError($mensajeUsuario, $mensajeAsistente, $mensajeError);
         }
     }
 
@@ -101,51 +106,14 @@ class ProcesarAudioMensajeConIA implements ShouldQueue
         }
 
         $mensajeError = 'No pude procesar el audio en este momento. Intenta de nuevo en breve.';
-        $this->marcarError($mensajeUsuario, $mensajeAsistente, 'Audio adjunto. '.$mensajeError, $mensajeError);
+        $this->marcarError($mensajeUsuario, $mensajeAsistente, $mensajeError);
     }
 
-    private function leerAudio(AudioMensaje $audioMensaje): string
-    {
-        if (! Storage::disk('private')->exists($audioMensaje->ruta_almacenamiento)) {
-            throw new \RuntimeException('No se encontro el archivo de audio guardado.');
-        }
-
-        return Storage::disk('private')->get($audioMensaje->ruta_almacenamiento);
-    }
-
-    private function mimeTypeAudioParaIA(AudioMensaje $audioMensaje): string
-    {
-        $mimeType = $this->normalizarMimeType($audioMensaje->tipo_mime);
-
-        if ($mimeType === '') {
-            $mimeTypeDetectado = Storage::disk('private')->mimeType($audioMensaje->ruta_almacenamiento);
-            $mimeType = is_string($mimeTypeDetectado) ? $this->normalizarMimeType($mimeTypeDetectado) : '';
-        }
-
-        if ($mimeType === 'video/webm') {
-            return 'audio/webm';
-        }
-
-        return $mimeType !== '' ? $mimeType : 'audio/webm';
-    }
-
-    private function normalizarMimeType(string $mimeType): string
-    {
-        $mimeTypeNormalizado = trim(strtolower($mimeType));
-
-        if ($mimeTypeNormalizado === '') {
-            return '';
-        }
-
-        return trim(explode(';', $mimeTypeNormalizado)[0]);
-    }
-
-    private function marcarError(Mensaje $mensajeUsuario, Mensaje $mensajeAsistente, string $contenidoUsuario, string $mensajeError): void
+    private function marcarError(Mensaje $mensajeUsuario, Mensaje $mensajeAsistente, string $mensajeError): void
     {
         $timestamp = now();
 
         $mensajeUsuario->update([
-            'contenido' => $contenidoUsuario,
             'estado_ia' => 'error',
             'error_ia' => $mensajeError,
             'procesado_ia_en' => $timestamp,
@@ -157,5 +125,16 @@ class ProcesarAudioMensajeConIA implements ShouldQueue
             'error_ia' => $mensajeError,
             'procesado_ia_en' => $timestamp,
         ]);
+    }
+
+    private function limpiarContenidoUsuario(string $contenido): string
+    {
+        $contenido = trim($contenido);
+
+        if ($contenido === 'Audio adjunto. Transcripcion pendiente.') {
+            return 'Audio adjunto.';
+        }
+
+        return $contenido;
     }
 }

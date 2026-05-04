@@ -16,6 +16,11 @@ class AudioMensaje extends Model
         'tipo_mime',
         'tamano_bytes',
         'duracion_segundos',
+        'transcripcion',
+    ];
+
+    protected $hidden = [
+        'transcripcion',
     ];
 
     public function mensaje(): BelongsTo

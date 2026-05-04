@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Contracts\ServicioIA;
 use App\Enums\EstadoConversacion;
 use App\Jobs\ProcesarAudioMensajeConIA;
+use App\Jobs\ProcesarImagenAudioMensajeConIA;
 use App\Models\AudioMensaje;
 use App\Models\Conversacion;
 use App\Models\ImagenMensaje;
@@ -55,7 +56,7 @@ class ConversacionController extends Controller
         return Inertia::render('Conversaciones/Show', [
             'conversacion' => $conversacion->load([
                 'mensajes' => function ($query) {
-                    $query->oldest()->with(['imagenes', 'audios', 'resultadoAnalisis']);
+                    $query->oldest()->orderBy('id')->with(['imagenes', 'audios', 'resultadoAnalisis']);
                 },
             ]),
         ]);
@@ -101,25 +102,32 @@ class ConversacionController extends Controller
         $rutasImagenesGuardadas = [];
         $rutasAudiosGuardados = [];
         $procesamientoAudioPendiente = null;
+        $procesamientoImagenAudioPendiente = null;
 
         try {
-            DB::transaction(function () use ($request, $conversacion, $contenido, $archivosImagenes, $archivoAudio, &$rutasImagenesGuardadas, &$rutasAudiosGuardados, &$procesamientoAudioPendiente): void {
+            DB::transaction(function () use ($request, $conversacion, $contenido, $archivosImagenes, $archivoAudio, &$rutasImagenesGuardadas, &$rutasAudiosGuardados, &$procesamientoAudioPendiente, &$procesamientoImagenAudioPendiente): void {
                 $contenidoMensaje = $contenido;
+                $tieneImagenYAudio = ! empty($archivosImagenes) && $archivoAudio instanceof UploadedFile;
                 $esMensajeSoloAudio = $contenido === '' && empty($archivosImagenes) && $archivoAudio instanceof UploadedFile;
 
                 if ($contenidoMensaje === '') {
-                    if (! empty($archivosImagenes)) {
+                    if ($tieneImagenYAudio) {
+                        $contenidoMensaje = 'Imagen y audio adjuntos. Procesamiento pendiente.';
+                    } elseif (! empty($archivosImagenes)) {
                         $contenidoMensaje = 'Imagen adjunta para analisis.';
                     } elseif ($archivoAudio instanceof UploadedFile) {
                         $contenidoMensaje = 'Audio adjunto. Transcripcion pendiente.';
                     }
+                } elseif ($tieneImagenYAudio) {
+                    // Si tiene texto e imagen+audio, el texto ya está en $contenidoMensaje
+                    // pero podemos añadir una nota interna o simplemente dejarlo así.
                 }
 
                 $mensajeUsuario = $conversacion->mensajes()->create([
                     'user_id' => $request->user()->id,
                     'rol' => 'usuario',
                     'contenido' => $contenidoMensaje,
-                    'estado_ia' => $esMensajeSoloAudio ? 'procesando' : 'completado',
+                    'estado_ia' => $esMensajeSoloAudio || $tieneImagenYAudio ? 'procesando' : 'completado',
                 ]);
 
                 $imagenesGuardadas = $this->guardarImagenes($mensajeUsuario->id, $archivosImagenes, $rutasImagenesGuardadas);
@@ -129,7 +137,20 @@ class ConversacionController extends Controller
                     $audioGuardado = $this->guardarAudio($mensajeUsuario->id, $archivoAudio, $rutasAudiosGuardados);
                 }
 
-                if (! empty($imagenesGuardadas)) {
+                if ($tieneImagenYAudio && $audioGuardado instanceof AudioMensaje) {
+                    $mensajeAsistente = $conversacion->mensajes()->create([
+                        'user_id' => null,
+                        'rol' => 'asistente',
+                        'contenido' => 'Estoy transcribiendo tu audio para analizar la imagen. En un momento tendré la respuesta.',
+                        'estado_ia' => 'procesando',
+                    ]);
+ 
+                    $procesamientoImagenAudioPendiente = [
+                        'mensaje_usuario_id' => $mensajeUsuario->id,
+                        'audio_mensaje_id' => $audioGuardado->id,
+                        'mensaje_asistente_id' => $mensajeAsistente->id,
+                    ];
+                } elseif (! empty($imagenesGuardadas)) {
                     $imagenesBase64 = $this->cargarImagenesBase64($imagenesGuardadas);
                     $resultado = $this->servicioIA->analizarImagenes($contenido, $conversacion, $imagenesBase64);
 
@@ -187,6 +208,14 @@ class ConversacionController extends Controller
                 $procesamientoAudioPendiente['mensaje_usuario_id'],
                 $procesamientoAudioPendiente['audio_mensaje_id'],
                 $procesamientoAudioPendiente['mensaje_asistente_id'],
+            )->onConnection('database');
+        }
+
+        if ($procesamientoImagenAudioPendiente !== null) {
+            ProcesarImagenAudioMensajeConIA::dispatch(
+                $procesamientoImagenAudioPendiente['mensaje_usuario_id'],
+                $procesamientoImagenAudioPendiente['audio_mensaje_id'],
+                $procesamientoImagenAudioPendiente['mensaje_asistente_id'],
             )->onConnection('database');
         }
 
@@ -328,6 +357,14 @@ class ConversacionController extends Controller
         }
 
         return trim(explode(';', $mimeTypeNormalizado)[0]);
+    }
+
+    private function contenidoEsContextoGuiadoSoloImagen(string $contenido): bool
+    {
+        return (bool) preg_match(
+            '/^Cultivo seleccionado:\s*.+?\.\s*El usuario adjunt[oó]\s+(?:una imagen|\d+\s+im[aá]genes|varias\s+im[aá]genes)\s+para an[aá]lisis\.\s*$/iu',
+            trim($contenido)
+        );
     }
 
     /**
