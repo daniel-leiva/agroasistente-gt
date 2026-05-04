@@ -13,11 +13,11 @@ use Throwable;
 
 class ServicioIAGoogle implements ServicioIA
 {
-    private const int CONNECT_TIMEOUT_SECONDS = 3;
+    private const int CONNECT_TIMEOUT_SECONDS = 5;
 
-    private const int AUDIO_TRANSCRIPTION_TIMEOUT_SECONDS = 12;
+    private const int AUDIO_TRANSCRIPTION_TIMEOUT_SECONDS = 45;
 
-    private const int TEXT_RESPONSE_TIMEOUT_SECONDS = 8;
+    private const int TEXT_RESPONSE_TIMEOUT_SECONDS = 30;
 
     private const string PROMPT_DEL_SISTEMA = <<<'TEXT'
 Eres AgroAsistente GT, un asistente agricola practico para Guatemala.
@@ -158,7 +158,7 @@ TEXT;
         } catch (RequestException $exception) {
             $this->registrarErrorDelProveedor($exception, $conversacion, $modelo);
 
-            return $this->resultadoFallbackTranscripcion('No pude transcribir el audio porque Gemini devolvio un error. Intenta de nuevo en breve.');
+            return $this->resultadoFallbackTranscripcion('No pude transcribir el audio porque Gemini devolvió un error. Intenta de nuevo en breve.');
         } catch (Throwable $exception) {
             Log::warning('Gemini transcription unexpected error', [
                 'exception_class' => $exception::class,
@@ -169,7 +169,7 @@ TEXT;
 
             report($exception);
 
-            return $this->resultadoFallbackTranscripcion('No pude transcribir el audio porque ocurrio un error inesperado. Intenta de nuevo en breve.');
+            return $this->resultadoFallbackTranscripcion('No pude transcribir el audio porque ocurrió un error inesperado. Intenta de nuevo en breve.');
         }
 
         $texto = collect($response->json('candidates.0.content.parts', []))
@@ -180,7 +180,7 @@ TEXT;
         $transcripcion = $this->limpiarTranscripcion($texto);
 
         if ($transcripcion === '') {
-            return $this->resultadoFallbackTranscripcion('No pude transcribir el audio porque Gemini devolvio una transcripcion vacia.');
+            return $this->resultadoFallbackTranscripcion('No pude transcribir el audio porque Gemini devolvió una transcripción vacía.');
         }
 
         return [
@@ -536,6 +536,7 @@ TEXT;
      */
     protected function construirContenido(string $mensajeUsuario, Conversacion $conversacion): array
     {
+        $mensajeUsuario = trim($mensajeUsuario);
         $mensajes = $conversacion->mensajes()
             ->oldest()
             ->orderBy('id')
@@ -578,7 +579,35 @@ TEXT;
             ]];
         }
 
+        if (
+            $mensajeUsuario !== ''
+            && ! $this->ultimoMensajeEsUsuarioConMismoContenido($contenido, $mensajeUsuario)
+        ) {
+            $contenido[] = [
+                'role' => 'user',
+                'parts' => [
+                    ['text' => $mensajeUsuario],
+                ],
+            ];
+        }
+
         return $contenido;
+    }
+
+    /**
+     * @param  array<int, array{role: string, parts: array<int, array{text: string}>}>  $contenido
+     */
+    protected function ultimoMensajeEsUsuarioConMismoContenido(array $contenido, string $mensajeUsuario): bool
+    {
+        $ultimo = end($contenido);
+
+        if (! is_array($ultimo) || ($ultimo['role'] ?? null) !== 'user') {
+            return false;
+        }
+
+        $textoUltimo = trim((string) ($ultimo['parts'][0]['text'] ?? ''));
+
+        return $textoUltimo === $mensajeUsuario;
     }
 
     protected function promptDelSistema(): string
@@ -612,7 +641,7 @@ TEXT;
             return 'No pude transcribir el audio porque la configuracion SSL del servidor necesita revisarse.';
         }
 
-        return 'No pude transcribir el audio porque el servicio de IA no respondio a tiempo. Intenta de nuevo en breve.';
+        return 'No pude transcribir el audio porque el servicio de IA no respondió a tiempo. Intenta de nuevo en breve.';
     }
 
     protected function mensajeErrorDeConexion(ConnectionException $exception): string
@@ -635,10 +664,10 @@ TEXT;
     protected function mensajeErrorTemporal(): string
     {
         if (app()->isLocal() || app()->environment('testing')) {
-            return 'El servicio de IA no respondio a tiempo o esta temporalmente inestable. Intenta de nuevo en breve.';
+            return 'El servicio de IA no respondió a tiempo o está temporalmente inestable. Intenta de nuevo en breve.';
         }
 
-        return 'El servicio de IA esta temporalmente ocupado. Intenta de nuevo en breve.';
+        return 'El servicio de IA está temporalmente ocupado. Intenta de nuevo en breve.';
     }
 
     protected function mensajeErrorGenerico(): string

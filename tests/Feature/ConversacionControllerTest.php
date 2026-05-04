@@ -1,5 +1,6 @@
 <?php
 
+use App\Contracts\ServicioIA;
 use App\Models\Conversacion;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -69,7 +70,42 @@ test('enviar mensaje crea mensaje del usuario y respuesta del asistente', functi
         ->and($mensajes[0]->user_id)->toBe($user->id)
         ->and($mensajes[1]->rol)->toBe('asistente')
         ->and($mensajes[1]->user_id)->toBeNull()
-        ->and($mensajes[1]->contenido)->toContain('Revisa el enves');
+        ->and($mensajes[1]->contenido)->toContain('Revisa el enves')
+        ->and($mensajes[1]->estado_ia)->toBe('completado')
+        ->and($mensajes[1]->error_ia)->toBeNull();
+});
+
+test('texto normal con fallo de proveedor guarda error consistente en asistente', function () {
+    $servicioMock = Mockery::mock(ServicioIA::class);
+    $servicioMock->shouldReceive('generarRespuesta')
+        ->once()
+        ->andReturn('El servicio de IA no respondió a tiempo o está temporalmente inestable. Intenta de nuevo en breve.');
+    $servicioMock->shouldNotReceive('transcribirAudio');
+    $servicioMock->shouldNotReceive('analizarImagenes');
+    $this->app->instance(ServicioIA::class, $servicioMock);
+
+    $user = User::factory()->create();
+    $conversacion = Conversacion::factory()->create(['user_id' => $user->id]);
+    $token = 'test-token';
+
+    $this->withSession(['_token' => $token])
+        ->actingAs($user)
+        ->post("/conversaciones/{$conversacion->id}/mensajes", [
+            '_token' => $token,
+            'contenido' => 'ME PODRIAS INDICAR QUE MEDICINA USAR',
+        ])
+        ->assertRedirect();
+
+    $mensajes = $conversacion->mensajes()->oldest()->get();
+
+    expect($mensajes)->toHaveCount(2)
+        ->and($mensajes[0]->rol)->toBe('usuario')
+        ->and($mensajes[0]->contenido)->toBe('ME PODRIAS INDICAR QUE MEDICINA USAR')
+        ->and($mensajes[0]->estado_ia)->toBe('completado')
+        ->and($mensajes[1]->rol)->toBe('asistente')
+        ->and($mensajes[1]->estado_ia)->toBe('error')
+        ->and($mensajes[1]->error_ia)->toBe('El servicio de IA no respondió a tiempo o está temporalmente inestable. Intenta de nuevo en breve.')
+        ->and($mensajes[1]->contenido)->toBe('El servicio de IA no respondió a tiempo o está temporalmente inestable. Intenta de nuevo en breve.');
 });
 
 test('usuario no puede enviar mensaje a conversacion ajena', function () {

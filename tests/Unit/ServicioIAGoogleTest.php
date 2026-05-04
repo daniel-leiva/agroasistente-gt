@@ -94,7 +94,7 @@ test('transcribirAudio devuelve error claro cuando gemini no responde a tiempo',
     $resultado = app(ServicioIAGoogle::class)->transcribirAudio(base64_encode('fake-audio-bytes'), 'audio/webm', $conversacion);
 
     expect($resultado['transcripcion'])->toBeNull()
-        ->and($resultado['error'])->toBe('No pude transcribir el audio porque el servicio de IA no respondio a tiempo. Intenta de nuevo en breve.');
+        ->and($resultado['error'])->toBe('No pude transcribir el audio porque el servicio de IA no respondió a tiempo. Intenta de nuevo en breve.');
 
     Log::shouldHaveReceived('warning')
         ->once()
@@ -326,6 +326,58 @@ test('servicio ia envia el historial completo de la conversacion', function () {
     expect($respuesta)->toBe('Podria ser un estres combinado. Revisa el lote hoy mismo.');
 });
 
+test('servicio ia agrega la consulta actual cuando el historial termina con placeholder de audio', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-test-model');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => function (Request $request) {
+            expect($request['contents'])->toHaveCount(3)
+                ->and($request['contents'][0]['role'])->toBe('user')
+                ->and($request['contents'][0]['parts'][0]['text'])->toBe('Audio adjunto.')
+                ->and($request['contents'][1]['role'])->toBe('model')
+                ->and($request['contents'][1]['parts'][0]['text'])->toContain('Estoy transcribiendo tu audio')
+                ->and($request['contents'][2]['role'])->toBe('user')
+                ->and($request['contents'][2]['parts'][0]['text'])->toBe('Mi café tiene unas manchas amarillas.');
+
+            return Http::response([
+                'candidates' => [
+                    [
+                        'content' => [
+                            'parts' => [
+                                ['text' => 'Podría ser un problema foliar en café.'],
+                            ],
+                        ],
+                    ],
+                ],
+            ]);
+        },
+    ]);
+
+    $conversacion = Conversacion::factory()
+        ->for(User::factory(), 'usuario')
+        ->create();
+
+    $conversacion->mensajes()->createMany([
+        [
+            'user_id' => $conversacion->user_id,
+            'rol' => 'usuario',
+            'contenido' => 'Audio adjunto.',
+        ],
+        [
+            'user_id' => null,
+            'rol' => 'asistente',
+            'contenido' => 'Estoy transcribiendo tu audio. En un momento tendré la respuesta.',
+        ],
+    ]);
+
+    $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Mi café tiene unas manchas amarillas.', $conversacion);
+
+    expect($respuesta)->toContain('problema foliar');
+});
+
 test('servicio ia devuelve mensaje claro cuando gemini responde vacio', function () {
     config()->set('ia.gemini.api_key', 'gemini-test-key');
     config()->set('ia.gemini.modelo', 'gemini-test-model');
@@ -429,7 +481,7 @@ test('servicio ia devuelve mensaje temporal cuando hay timeout o falla de red', 
 
     $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Consulta sobre sandia', $conversacion);
 
-    expect($respuesta)->toBe('El servicio de IA no respondio a tiempo o esta temporalmente inestable. Intenta de nuevo en breve.');
+    expect($respuesta)->toBe('El servicio de IA no respondió a tiempo o está temporalmente inestable. Intenta de nuevo en breve.');
 
     Log::shouldHaveReceived('warning')
         ->once()

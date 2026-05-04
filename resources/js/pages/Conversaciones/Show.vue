@@ -900,7 +900,7 @@ const obtenerRenderMensajeUsuario = (contenido: string): MensajeUsuarioRender =>
         const render: MensajeUsuarioRender = {
             esEnriquecido: true,
             etiquetaCultivo: formatearEtiquetaCultivo(imagenUnaMatch[1]),
-            textoVisible: 'Imagen adjunta para análisis',
+            textoVisible: 'Imagen adjunta.',
             esSoloImagen: true,
         };
 
@@ -917,7 +917,46 @@ const obtenerRenderMensajeUsuario = (contenido: string): MensajeUsuarioRender =>
         const render: MensajeUsuarioRender = {
             esEnriquecido: true,
             etiquetaCultivo: formatearEtiquetaCultivo(imagenVariasMatch[1]),
-            textoVisible: 'Imágenes adjuntas para análisis',
+            textoVisible: 'Imagen adjunta.',
+            esSoloImagen: true,
+        };
+
+        cacheRenderMensajeUsuario.set(contenidoLimpio, render);
+
+        return render;
+    }
+
+    if (/^audio adjunto\.\s*transcripci[oó]n pendiente\.?$/iu.test(contenidoLimpio)) {
+        const render: MensajeUsuarioRender = {
+            esEnriquecido: false,
+            etiquetaCultivo: null,
+            textoVisible: 'Audio adjunto.',
+            esSoloImagen: false,
+        };
+
+        cacheRenderMensajeUsuario.set(contenidoLimpio, render);
+
+        return render;
+    }
+
+    if (/^imagen y audio adjuntos\.\s*procesamiento pendiente\.?$/iu.test(contenidoLimpio)) {
+        const render: MensajeUsuarioRender = {
+            esEnriquecido: false,
+            etiquetaCultivo: null,
+            textoVisible: 'Imagen y audio adjuntos.',
+            esSoloImagen: false,
+        };
+
+        cacheRenderMensajeUsuario.set(contenidoLimpio, render);
+
+        return render;
+    }
+
+    if (/^imagen adjunta para analisis\.?$/iu.test(contenidoLimpio)) {
+        const render: MensajeUsuarioRender = {
+            esEnriquecido: false,
+            etiquetaCultivo: null,
+            textoVisible: 'Imagen adjunta.',
             esSoloImagen: true,
         };
 
@@ -947,6 +986,70 @@ const etiquetaCultivoMensajeUsuario = (contenido: string): string | null => {
 
 const textoVisibleMensajeUsuario = (contenido: string): string => {
     return obtenerRenderMensajeUsuario(contenido).textoVisible;
+};
+
+const esMensajeConAudio = (mensaje: Mensaje): boolean => {
+    return mensaje.rol === 'usuario' && Array.isArray(mensaje.audios) && mensaje.audios.length > 0;
+};
+
+const esMensajeConImagen = (mensaje: Mensaje): boolean => {
+    return mensaje.rol === 'usuario' && Array.isArray(mensaje.imagenes) && mensaje.imagenes.length > 0;
+};
+
+const contextoProcesamientoAsistente = (indiceMensaje: number): 'audio' | 'imagen_audio' | 'general' => {
+    for (let indice = indiceMensaje - 1; indice >= 0; indice -= 1) {
+        const mensajePrevio = props.conversacion.mensajes[indice];
+
+        if (!mensajePrevio || mensajePrevio.rol !== 'usuario') {
+            continue;
+        }
+
+        if (esMensajeConAudio(mensajePrevio) && esMensajeConImagen(mensajePrevio)) {
+            return 'imagen_audio';
+        }
+
+        if (esMensajeConAudio(mensajePrevio)) {
+            return 'audio';
+        }
+
+        return 'general';
+    }
+
+    return 'general';
+};
+
+const textoEstadoIA = (mensaje: Mensaje, indiceMensaje: number): string | null => {
+    if (mensaje.estado_ia === 'error') {
+        return 'No se pudo procesar este mensaje. Intenta de nuevo.';
+    }
+
+    if (mensaje.estado_ia !== 'procesando') {
+        return null;
+    }
+
+    if (mensaje.rol === 'usuario') {
+        if (esMensajeConAudio(mensaje) && esMensajeConImagen(mensaje)) {
+            return 'Analizando imagen y audio…';
+        }
+
+        if (esMensajeConAudio(mensaje)) {
+            return 'Transcribiendo audio…';
+        }
+
+        return 'Preparando respuesta…';
+    }
+
+    const contexto = contextoProcesamientoAsistente(indiceMensaje);
+
+    if (contexto === 'imagen_audio') {
+        return 'Analizando imagen y audio…';
+    }
+
+    if (contexto === 'audio') {
+        return 'Transcribiendo audio…';
+    }
+
+    return 'Preparando respuesta…';
 };
 
 const textoYaIncluyeContextoCultivo = (texto: string, etiquetaCultivo: string): boolean => {
@@ -1184,7 +1287,7 @@ const enviarMensaje = () => {
             </div>
 
             <div
-                v-for="mensaje in conversacion.mensajes"
+                v-for="(mensaje, indiceMensaje) in conversacion.mensajes"
                 :key="mensaje.id"
                 class="flex flex-col"
                 :class="mensaje.rol === 'usuario' ? 'items-end' : 'items-start'"
@@ -1265,9 +1368,6 @@ const enviarMensaje = () => {
                                     {{ audio.nombre_original || 'Audio adjunto' }}
                                 </p>
                             </div>
-                            <p class="text-[10px] text-white/80">
-                                Audio adjunto. Si no hubo texto ni imagen, se transcribió para generar la respuesta.
-                            </p>
                         </div>
 
                         <template v-if="mensaje.rol === 'usuario' && mensajeUsuarioEsEnriquecido(mensaje.contenido)">
@@ -1280,8 +1380,30 @@ const enviarMensaje = () => {
                             <p>{{ textoVisibleMensajeUsuario(mensaje.contenido) }}</p>
                         </template>
                         <template v-else>
-                            {{ mensaje.contenido }}
+                            <template v-if="mensaje.rol === 'usuario'">
+                                {{ textoVisibleMensajeUsuario(mensaje.contenido) }}
+                            </template>
+                            <template v-else>
+                                {{ mensaje.contenido }}
+                            </template>
                         </template>
+
+                        <div
+                            v-if="mensaje.rol === 'asistente' && textoEstadoIA(mensaje, indiceMensaje)"
+                            class="mt-2 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium"
+                            :class="
+                                mensaje.estado_ia === 'error'
+                                    ? 'bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300'
+                                    : 'bg-green-100 text-green-700 dark:bg-green-950/40 dark:text-green-300'
+                            "
+                        >
+                            <span
+                                v-if="mensaje.estado_ia === 'procesando'"
+                                class="h-2.5 w-2.5 animate-spin rounded-full border border-current border-t-transparent"
+                            />
+                            <AlertTriangle v-else class="h-3 w-3" />
+                            <span>{{ textoEstadoIA(mensaje, indiceMensaje) }}</span>
+                        </div>
                     </div>
 
                     <!-- Avatar Usuario -->

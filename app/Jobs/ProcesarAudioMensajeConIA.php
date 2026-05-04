@@ -17,7 +17,9 @@ class ProcesarAudioMensajeConIA implements ShouldQueue
 
     public int $tries = 2;
 
-    public int $timeout = 60;
+    public int $timeout = 90;
+
+    private const string MENSAJE_ERROR_RESPUESTA_GENERAL = 'El servicio de IA no respondió a tiempo o está temporalmente inestable. Intenta de nuevo en breve.';
 
     public function __construct(
         public readonly int $mensajeUsuarioId,
@@ -56,11 +58,11 @@ class ProcesarAudioMensajeConIA implements ShouldQueue
             }
 
             $transcripcion = trim($transcripcion);
- 
+
             $audioMensaje->update([
                 'transcripcion' => $transcripcion,
             ]);
- 
+
             $mensajeUsuario->update([
                 'contenido' => $this->limpiarContenidoUsuario($mensajeUsuario->contenido),
                 'estado_ia' => 'completado',
@@ -70,6 +72,14 @@ class ProcesarAudioMensajeConIA implements ShouldQueue
 
             try {
                 $respuesta = $servicioIA->generarRespuesta($transcripcion, $mensajeUsuario->conversacion);
+
+                if ($this->respuestaIndicaErrorDeGeneracion($respuesta)) {
+                    $mensajeError = $this->normalizarMensajeErrorDeGeneracion($respuesta);
+                    $this->marcarErrorEnAsistente($mensajeAsistente, $mensajeError);
+
+                    return;
+                }
+
                 $mensajeAsistente->update([
                     'contenido' => $respuesta,
                     'estado_ia' => 'completado',
@@ -78,15 +88,7 @@ class ProcesarAudioMensajeConIA implements ShouldQueue
                 ]);
             } catch (Throwable $exception) {
                 report($exception);
-
-                $mensajeError = 'Ya transcribi tu audio, pero no pude completar la respuesta del asistente en este momento. Intenta de nuevo en breve.';
-
-                $mensajeAsistente->update([
-                    'contenido' => $mensajeError,
-                    'estado_ia' => 'error',
-                    'error_ia' => $mensajeError,
-                    'procesado_ia_en' => now(),
-                ]);
+                $this->marcarErrorEnAsistente($mensajeAsistente, self::MENSAJE_ERROR_RESPUESTA_GENERAL);
             }
         } catch (Throwable $exception) {
             report($exception);
@@ -114,6 +116,7 @@ class ProcesarAudioMensajeConIA implements ShouldQueue
         $timestamp = now();
 
         $mensajeUsuario->update([
+            'contenido' => $this->limpiarContenidoUsuario($mensajeUsuario->contenido),
             'estado_ia' => 'error',
             'error_ia' => $mensajeError,
             'procesado_ia_en' => $timestamp,
@@ -127,6 +130,49 @@ class ProcesarAudioMensajeConIA implements ShouldQueue
         ]);
     }
 
+    private function marcarErrorEnAsistente(Mensaje $mensajeAsistente, string $mensajeError): void
+    {
+        $mensajeAsistente->update([
+            'contenido' => $mensajeError,
+            'estado_ia' => 'error',
+            'error_ia' => $mensajeError,
+            'procesado_ia_en' => now(),
+        ]);
+    }
+
+    private function respuestaIndicaErrorDeGeneracion(string $respuesta): bool
+    {
+        $respuestaNormalizada = $this->normalizarTexto($respuesta);
+
+        if ($respuestaNormalizada === '') {
+            return true;
+        }
+
+        return str_contains($respuestaNormalizada, 'servicio de ia no respondió a tiempo')
+            || str_contains($respuestaNormalizada, 'servicio de ia no respondio a tiempo')
+            || str_contains($respuestaNormalizada, 'temporalmente inestable')
+            || str_contains($respuestaNormalizada, 'temporalmente ocupado')
+            || str_contains($respuestaNormalizada, 'no pude obtener una respuesta de gemini')
+            || str_contains($respuestaNormalizada, 'no pude obtener una respuesta del asistente')
+            || str_contains($respuestaNormalizada, 'configuración ssl')
+            || str_contains($respuestaNormalizada, 'configuracion ssl')
+            || str_contains($respuestaNormalizada, 'configuración de gemini')
+            || str_contains($respuestaNormalizada, 'configuracion de gemini')
+            || str_contains($respuestaNormalizada, 'límite temporal de consultas')
+            || str_contains($respuestaNormalizada, 'limite temporal de consultas');
+    }
+
+    private function normalizarMensajeErrorDeGeneracion(string $respuesta): string
+    {
+        $respuesta = trim($respuesta);
+
+        if ($respuesta === '') {
+            return self::MENSAJE_ERROR_RESPUESTA_GENERAL;
+        }
+
+        return $respuesta;
+    }
+
     private function limpiarContenidoUsuario(string $contenido): string
     {
         $contenido = trim($contenido);
@@ -136,5 +182,10 @@ class ProcesarAudioMensajeConIA implements ShouldQueue
         }
 
         return $contenido;
+    }
+
+    private function normalizarTexto(string $texto): string
+    {
+        return mb_strtolower(trim($texto));
     }
 }

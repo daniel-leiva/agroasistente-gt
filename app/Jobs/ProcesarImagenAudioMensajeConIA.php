@@ -61,7 +61,7 @@ class ProcesarImagenAudioMensajeConIA implements ShouldQueue
             } catch (Throwable $exception) {
                 report($exception);
 
-                $mensajeError = 'Transcribi tu audio, pero no pude completar el analisis de la imagen en este momento. Intenta de nuevo en breve.';
+                $mensajeError = 'Transcribí tu audio, pero no pude completar el análisis de la imagen en este momento. Intenta de nuevo en breve.';
 
                 $this->marcarErrorAnalisis($mensajeUsuario, $mensajeAsistente, $mensajeError);
 
@@ -191,7 +191,15 @@ class ProcesarImagenAudioMensajeConIA implements ShouldQueue
     {
         $contenidoOriginal = trim($contenidoOriginal);
 
-        if ($contenidoOriginal !== '' && ! str_contains($contenidoOriginal, 'Procesamiento pendiente')) {
+        if (
+            $contenidoOriginal === ''
+            || $contenidoOriginal === 'Imagen y audio adjuntos.'
+            || $contenidoOriginal === 'Imagen y audio adjuntos. Procesamiento pendiente.'
+        ) {
+            return 'Transcripcion del audio: '.$transcripcion;
+        }
+
+        if (! str_contains($contenidoOriginal, 'Procesamiento pendiente')) {
             return $contenidoOriginal."\n\n".'Transcripcion del audio: '.$transcripcion;
         }
 
@@ -203,6 +211,7 @@ class ProcesarImagenAudioMensajeConIA implements ShouldQueue
         $timestamp = now();
 
         $mensajeUsuario->update([
+            'contenido' => $this->limpiarContenidoUsuarioAlFinalizar($mensajeUsuario->contenido),
             'estado_ia' => 'error',
             'error_ia' => $mensajeError,
             'procesado_ia_en' => $timestamp,
@@ -221,6 +230,7 @@ class ProcesarImagenAudioMensajeConIA implements ShouldQueue
         $timestamp = now();
 
         $mensajeUsuario->update([
+            'contenido' => $this->limpiarContenidoUsuarioAlFinalizar($mensajeUsuario->contenido),
             'estado_ia' => 'error',
             'error_ia' => $mensajeError,
             'procesado_ia_en' => $timestamp,
@@ -239,6 +249,7 @@ class ProcesarImagenAudioMensajeConIA implements ShouldQueue
         $timestamp = now();
 
         $mensajeUsuario->update([
+            'contenido' => $this->limpiarContenidoUsuarioAlFinalizar($mensajeUsuario->contenido),
             'estado_ia' => 'error',
             'error_ia' => $mensajeError,
             'procesado_ia_en' => $timestamp,

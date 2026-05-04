@@ -41,7 +41,7 @@ test('audio solo guarda mensajes procesando y despacha job de ia', function () {
 
     expect($mensajes)->toHaveCount(2)
         ->and($mensajes[0]->rol)->toBe('usuario')
-        ->and($mensajes[0]->contenido)->toContain('Transcripcion pendiente')
+        ->and($mensajes[0]->contenido)->toBe('Audio adjunto.')
         ->and($mensajes[0]->estado_ia)->toBe('procesando')
         ->and($mensajes[1]->rol)->toBe('asistente')
         ->and($mensajes[1]->contenido)->toContain('Estoy transcribiendo tu audio')
@@ -70,13 +70,13 @@ test('job de audio genera transcripcion y respuesta textual', function () {
     $mensajeUsuario = $conversacion->mensajes()->create([
         'user_id' => $user->id,
         'rol' => 'usuario',
-        'contenido' => 'Audio adjunto. Transcripcion pendiente.',
+        'contenido' => 'Audio adjunto.',
         'estado_ia' => 'procesando',
     ]);
     $mensajeAsistente = $conversacion->mensajes()->create([
         'user_id' => null,
         'rol' => 'asistente',
-        'contenido' => 'Estoy transcribiendo tu audio. En un momento tendre la respuesta.',
+        'contenido' => 'Estoy transcribiendo tu audio. En un momento tendré la respuesta.',
         'estado_ia' => 'procesando',
     ]);
     $ruta = 'audios_chat/consulta.webm';
@@ -117,6 +117,55 @@ test('job de audio genera transcripcion y respuesta textual', function () {
         ->and($mensajes[1]->estado_ia)->toBe('completado');
 });
 
+test('audio-only usa la transcripcion como consulta principal para generar respuesta', function () {
+    Storage::fake('private');
+
+    $user = User::factory()->create();
+    $conversacion = Conversacion::factory()->create(['user_id' => $user->id]);
+    $mensajeUsuario = $conversacion->mensajes()->create([
+        'user_id' => $user->id,
+        'rol' => 'usuario',
+        'contenido' => 'Audio adjunto.',
+        'estado_ia' => 'procesando',
+    ]);
+    $mensajeAsistente = $conversacion->mensajes()->create([
+        'user_id' => null,
+        'rol' => 'asistente',
+        'contenido' => 'Estoy transcribiendo tu audio. En un momento tendré la respuesta.',
+        'estado_ia' => 'procesando',
+    ]);
+    $ruta = 'audios_chat/consulta-cafe.webm';
+    Storage::disk('private')->put($ruta, 'fake-audio-bytes');
+    $audioGuardado = $mensajeUsuario->audios()->create([
+        'ruta_almacenamiento' => $ruta,
+        'nombre_original' => 'consulta-cafe.webm',
+        'tipo_mime' => 'audio/webm',
+        'tamano_bytes' => 1024,
+        'duracion_segundos' => null,
+    ]);
+
+    $servicioMock = Mockery::mock(ServicioIA::class);
+    $servicioMock->shouldReceive('transcribirAudio')
+        ->once()
+        ->andReturn([
+            'transcripcion' => 'Mi café tiene unas manchas amarillas.',
+            'error' => null,
+        ]);
+    $servicioMock->shouldReceive('generarRespuesta')
+        ->once()
+        ->with('Mi café tiene unas manchas amarillas.', Mockery::type(Conversacion::class))
+        ->andReturn('Revisa el envés de las hojas y confirma si hay polvillo amarillo.');
+    $servicioMock->shouldNotReceive('analizarImagenes');
+
+    (new ProcesarAudioMensajeConIA($mensajeUsuario->id, $audioGuardado->id, $mensajeAsistente->id))->handle($servicioMock);
+
+    $mensajes = $conversacion->mensajes()->oldest()->get();
+
+    expect($mensajes[0]->contenido)->toBe('Audio adjunto.')
+        ->and($mensajes[0]->audios()->first()->transcripcion)->toBe('Mi café tiene unas manchas amarillas.')
+        ->and($mensajes[1]->contenido)->toContain('Revisa el envés');
+});
+
 test('job de audio conserva transcripcion cuando falla generacion de respuesta', function () {
     Storage::fake('private');
 
@@ -125,13 +174,13 @@ test('job de audio conserva transcripcion cuando falla generacion de respuesta',
     $mensajeUsuario = $conversacion->mensajes()->create([
         'user_id' => $user->id,
         'rol' => 'usuario',
-        'contenido' => 'Audio adjunto. Transcripcion pendiente.',
+        'contenido' => 'Audio adjunto.',
         'estado_ia' => 'procesando',
     ]);
     $mensajeAsistente = $conversacion->mensajes()->create([
         'user_id' => null,
         'rol' => 'asistente',
-        'contenido' => 'Estoy transcribiendo tu audio. En un momento tendre la respuesta.',
+        'contenido' => 'Estoy transcribiendo tu audio. En un momento tendré la respuesta.',
         'estado_ia' => 'procesando',
     ]);
     $ruta = 'audios_chat/consulta.webm';
@@ -165,9 +214,65 @@ test('job de audio conserva transcripcion cuando falla generacion de respuesta',
         ->and($mensajes[0]->contenido)->toBe('Audio adjunto.')
         ->and($mensajes[0]->audios()->first()->transcripcion)->toBe('Mi maiz tiene gusanos en las hojas')
         ->and($mensajes[0]->estado_ia)->toBe('completado')
-        ->and($mensajes[1]->contenido)->toContain('Ya transcribi tu audio')
-        ->and($mensajes[1]->contenido)->toContain('no pude completar la respuesta')
+        ->and($mensajes[1]->contenido)->toContain('servicio de IA')
+        ->and($mensajes[1]->contenido)->toContain('Intenta de nuevo en breve')
+        ->and($mensajes[1]->error_ia)->toBe($mensajes[1]->contenido)
         ->and($mensajes[1]->estado_ia)->toBe('error');
+});
+
+test('job de audio marca error en asistente cuando generar respuesta devuelve mensaje de timeout', function () {
+    Storage::fake('private');
+
+    $user = User::factory()->create();
+    $conversacion = Conversacion::factory()->create(['user_id' => $user->id]);
+    $mensajeUsuario = $conversacion->mensajes()->create([
+        'user_id' => $user->id,
+        'rol' => 'usuario',
+        'contenido' => 'Audio adjunto.',
+        'estado_ia' => 'procesando',
+    ]);
+    $mensajeAsistente = $conversacion->mensajes()->create([
+        'user_id' => null,
+        'rol' => 'asistente',
+        'contenido' => 'Estoy transcribiendo tu audio. En un momento tendrÃ© la respuesta.',
+        'estado_ia' => 'procesando',
+    ]);
+    $ruta = 'audios_chat/consulta-timeout.webm';
+    Storage::disk('private')->put($ruta, 'fake-audio-bytes');
+    $audioGuardado = $mensajeUsuario->audios()->create([
+        'ruta_almacenamiento' => $ruta,
+        'nombre_original' => 'consulta-timeout.webm',
+        'tipo_mime' => 'audio/webm',
+        'tamano_bytes' => 1024,
+        'duracion_segundos' => null,
+    ]);
+
+    $mensajeErrorGeneracion = 'El servicio de IA no respondiÃ³ a tiempo o estÃ¡ temporalmente inestable. Intenta de nuevo en breve.';
+
+    $servicioMock = Mockery::mock(ServicioIA::class);
+    $servicioMock->shouldReceive('transcribirAudio')
+        ->once()
+        ->andReturn([
+            'transcripcion' => 'Mi cafÃ© tiene unas manchas amarillas.',
+            'error' => null,
+        ]);
+    $servicioMock->shouldReceive('generarRespuesta')
+        ->once()
+        ->with('Mi cafÃ© tiene unas manchas amarillas.', Mockery::type(Conversacion::class))
+        ->andReturn($mensajeErrorGeneracion);
+    $servicioMock->shouldNotReceive('analizarImagenes');
+
+    (new ProcesarAudioMensajeConIA($mensajeUsuario->id, $audioGuardado->id, $mensajeAsistente->id))->handle($servicioMock);
+
+    $mensajes = $conversacion->mensajes()->oldest()->get();
+
+    expect($mensajes)->toHaveCount(2)
+        ->and($mensajes[0]->estado_ia)->toBe('completado')
+        ->and($mensajes[0]->error_ia)->toBeNull()
+        ->and($mensajes[0]->audios()->first()->transcripcion)->toBe('Mi cafÃ© tiene unas manchas amarillas.')
+        ->and($mensajes[1]->estado_ia)->toBe('error')
+        ->and($mensajes[1]->error_ia)->toBe($mensajeErrorGeneracion)
+        ->and($mensajes[1]->contenido)->toBe($mensajeErrorGeneracion);
 });
 
 test('audio grabado con mime type que incluye codecs es aceptado', function () {
@@ -199,7 +304,7 @@ test('audio grabado con mime type que incluye codecs es aceptado', function () {
 
     expect($mensajeUsuario)->not->toBeNull()
         ->and($mensajeUsuario->rol)->toBe('usuario')
-        ->and($mensajeUsuario->contenido)->toContain('Transcripcion pendiente')
+        ->and($mensajeUsuario->contenido)->toBe('Audio adjunto.')
         ->and($mensajeUsuario->estado_ia)->toBe('procesando')
         ->and($mensajeUsuario->audios()->count())->toBe(1)
         ->and($conversacion->mensajes()->count())->toBe(2);
@@ -215,13 +320,13 @@ test('job envia audio guardado como video webm a gemini como audio webm', functi
     $mensajeUsuario = $conversacion->mensajes()->create([
         'user_id' => $user->id,
         'rol' => 'usuario',
-        'contenido' => 'Audio adjunto. Transcripcion pendiente.',
+        'contenido' => 'Audio adjunto.',
         'estado_ia' => 'procesando',
     ]);
     $mensajeAsistente = $conversacion->mensajes()->create([
         'user_id' => null,
         'rol' => 'asistente',
-        'contenido' => 'Estoy transcribiendo tu audio. En un momento tendre la respuesta.',
+        'contenido' => 'Estoy transcribiendo tu audio. En un momento tendré la respuesta.',
         'estado_ia' => 'procesando',
     ]);
     $ruta = 'audios_chat/consulta.webm';
@@ -409,7 +514,7 @@ test('audio con imagen sin texto guarda adjuntos y despacha job de analisis', fu
     $mensajeUsuario = $mensajes[0];
 
     expect($mensajes)->toHaveCount(2)
-        ->and($mensajeUsuario->contenido)->toBe('Imagen y audio adjuntos. Procesamiento pendiente.')
+        ->and($mensajeUsuario->contenido)->toBe('Imagen y audio adjuntos.')
         ->and($mensajeUsuario->estado_ia)->toBe('procesando')
         ->and($mensajeUsuario->audios()->count())->toBe(1)
         ->and($mensajeUsuario->imagenes()->count())->toBe(1)
@@ -443,7 +548,7 @@ test('audio con imagen y solo contexto guiado se procesa en cola para transcribi
         ->actingAs($user)
         ->post("/conversaciones/{$conversacion->id}/mensajes", [
             '_token' => $token,
-            'contenido' => 'Cultivo seleccionado: cafe. El usuario adjuntó una imagen para análisis.',
+            'contenido' => 'Cultivo seleccionado: cafe. El usuario adjuntÃ³ una imagen para anÃ¡lisis.',
             'audio' => $audio,
             'imagenes' => [$imagen],
         ])
@@ -509,13 +614,13 @@ test('job de imagen con audio usa transcripcion como contexto del analisis visua
     $mensajeUsuario = $conversacion->mensajes()->create([
         'user_id' => $user->id,
         'rol' => 'usuario',
-        'contenido' => 'Cultivo seleccionado: maiz. El usuario adjuntó una imagen para análisis.',
+        'contenido' => 'Cultivo seleccionado: maiz. El usuario adjuntÃ³ una imagen para anÃ¡lisis.',
         'estado_ia' => 'procesando',
     ]);
     $mensajeAsistente = $conversacion->mensajes()->create([
         'user_id' => null,
         'rol' => 'asistente',
-        'contenido' => 'Estoy transcribiendo tu audio para analizar la imagen. En un momento tendre la respuesta.',
+        'contenido' => 'Estoy transcribiendo tu audio para analizar la imagen. En un momento tendré la respuesta.',
         'estado_ia' => 'procesando',
     ]);
     Storage::disk('private')->put('audios_chat/contexto.webm', 'fake-audio-bytes');
@@ -567,7 +672,7 @@ test('job de imagen con audio usa transcripcion como contexto del analisis visua
 
     $mensajes = $conversacion->mensajes()->oldest()->get();
 
-    expect($mensajes[0]->contenido)->toBe('Cultivo seleccionado: maiz. El usuario adjuntó una imagen para análisis.')
+    expect($mensajes[0]->contenido)->toBe('Cultivo seleccionado: maiz. El usuario adjuntÃ³ una imagen para anÃ¡lisis.')
         ->and($mensajes[0]->audios()->first()->transcripcion)->toBe('Mi maiz tiene manchas amarillas')
         ->and($mensajes[0]->estado_ia)->toBe('completado')
         ->and($mensajes[0]->resultadoAnalisis)->not->toBeNull()
@@ -584,13 +689,13 @@ test('job de imagen con audio queda en error si falla transcripcion y no analiza
     $mensajeUsuario = $conversacion->mensajes()->create([
         'user_id' => $user->id,
         'rol' => 'usuario',
-        'contenido' => 'Imagen y audio adjuntos. Procesamiento pendiente.',
+        'contenido' => 'Imagen y audio adjuntos.',
         'estado_ia' => 'procesando',
     ]);
     $mensajeAsistente = $conversacion->mensajes()->create([
         'user_id' => null,
         'rol' => 'asistente',
-        'contenido' => 'Estoy transcribiendo tu audio para analizar la imagen. En un momento tendre la respuesta.',
+        'contenido' => 'Estoy transcribiendo tu audio para analizar la imagen. En un momento tendré la respuesta.',
         'estado_ia' => 'procesando',
     ]);
     Storage::disk('private')->put('audios_chat/contexto.webm', 'fake-audio-bytes');
@@ -623,7 +728,7 @@ test('job de imagen con audio queda en error si falla transcripcion y no analiza
 
     $mensajes = $conversacion->mensajes()->oldest()->get();
 
-    expect($mensajes[0]->contenido)->toBe('Imagen y audio adjuntos. Procesamiento pendiente.')
+    expect($mensajes[0]->contenido)->toBe('Imagen y audio adjuntos.')
         ->and($mensajes[0]->estado_ia)->toBe('error')
         ->and($mensajes[0]->error_ia)->toContain('configuracion SSL')
         ->and($mensajes[0]->resultadoAnalisis)->toBeNull()
@@ -639,13 +744,13 @@ test('job de imagen con audio conserva transcripcion si falla analisis visual', 
     $mensajeUsuario = $conversacion->mensajes()->create([
         'user_id' => $user->id,
         'rol' => 'usuario',
-        'contenido' => 'Imagen y audio adjuntos. Procesamiento pendiente.',
+        'contenido' => 'Imagen y audio adjuntos.',
         'estado_ia' => 'procesando',
     ]);
     $mensajeAsistente = $conversacion->mensajes()->create([
         'user_id' => null,
         'rol' => 'asistente',
-        'contenido' => 'Estoy transcribiendo tu audio para analizar la imagen. En un momento tendre la respuesta.',
+        'contenido' => 'Estoy transcribiendo tu audio para analizar la imagen. En un momento tendré la respuesta.',
         'estado_ia' => 'procesando',
     ]);
     Storage::disk('private')->put('audios_chat/contexto.webm', 'fake-audio-bytes');
@@ -681,10 +786,10 @@ test('job de imagen con audio conserva transcripcion si falla analisis visual', 
 
     $mensajes = $conversacion->mensajes()->oldest()->get();
 
-    expect($mensajes[0]->contenido)->toBe('Imagen y audio adjuntos. Procesamiento pendiente.')
+    expect($mensajes[0]->contenido)->toBe('Imagen y audio adjuntos.')
         ->and($mensajes[0]->audios()->first()->transcripcion)->toBe('Mi cafe tiene manchas')
         ->and($mensajes[0]->estado_ia)->toBe('error')
-        ->and($mensajes[1]->contenido)->toContain('no pude completar el analisis')
+        ->and($mensajes[1]->contenido)->toContain('no pude completar el an')
         ->and($mensajes[1]->estado_ia)->toBe('error');
 });
 
@@ -696,13 +801,13 @@ test('error de transcripcion no rompe guardado de audio ni flujo de chat', funct
     $mensajeUsuario = $conversacion->mensajes()->create([
         'user_id' => $user->id,
         'rol' => 'usuario',
-        'contenido' => 'Audio adjunto. Transcripcion pendiente.',
+        'contenido' => 'Audio adjunto.',
         'estado_ia' => 'procesando',
     ]);
     $mensajeAsistente = $conversacion->mensajes()->create([
         'user_id' => null,
         'rol' => 'asistente',
-        'contenido' => 'Estoy transcribiendo tu audio. En un momento tendre la respuesta.',
+        'contenido' => 'Estoy transcribiendo tu audio. En un momento tendré la respuesta.',
         'estado_ia' => 'procesando',
     ]);
     $ruta = 'audios_chat/consulta.webm';
@@ -720,7 +825,7 @@ test('error de transcripcion no rompe guardado de audio ni flujo de chat', funct
         ->once()
         ->andReturn([
             'transcripcion' => null,
-            'error' => 'No pude transcribir el audio porque Gemini devolvio un error. Intenta de nuevo en breve.',
+            'error' => 'No pude transcribir el audio porque Gemini devolvió un error. Intenta de nuevo en breve.',
         ]);
     $servicioMock->shouldNotReceive('generarRespuesta');
     $servicioMock->shouldNotReceive('analizarImagenes');
@@ -730,7 +835,7 @@ test('error de transcripcion no rompe guardado de audio ni flujo de chat', funct
     $mensajes = $conversacion->mensajes()->oldest()->get();
 
     expect($mensajes)->toHaveCount(2)
-        ->and($mensajes[0]->contenido)->toBe('Audio adjunto. Transcripcion pendiente.')
+        ->and($mensajes[0]->contenido)->toBe('Audio adjunto.')
         ->and($mensajes[0]->estado_ia)->toBe('error')
         ->and($mensajes[1]->rol)->toBe('asistente')
         ->and($mensajes[1]->contenido)->toContain('No pude transcribir el audio')
@@ -767,4 +872,35 @@ test('acceder a audio de otra persona devuelve 403', function () {
     $this->actingAs($intruso)
         ->get("/audios/{$audioMensaje->id}")
         ->assertForbidden();
+});
+
+test('transcripcion de audio no se serializa al frontend del chat', function () {
+    Storage::fake('private');
+
+    $user = User::factory()->create();
+    $conversacion = Conversacion::factory()->create(['user_id' => $user->id]);
+    $mensaje = $conversacion->mensajes()->create([
+        'user_id' => $user->id,
+        'rol' => 'usuario',
+        'contenido' => 'Audio adjunto.',
+    ]);
+
+    $ruta = 'audios_chat/privado.webm';
+    Storage::disk('private')->put($ruta, 'fake-audio-bytes');
+
+    $mensaje->audios()->create([
+        'ruta_almacenamiento' => $ruta,
+        'nombre_original' => 'privado.webm',
+        'tipo_mime' => 'audio/webm',
+        'tamano_bytes' => 1024,
+        'duracion_segundos' => null,
+        'transcripcion' => 'Texto interno no visible',
+    ]);
+
+    $this->actingAs($user)
+        ->get("/conversaciones/{$conversacion->id}")
+        ->assertInertia(fn ($page) => $page
+            ->where('conversacion.mensajes.0.contenido', 'Audio adjunto.')
+            ->missing('conversacion.mensajes.0.audios.0.transcripcion')
+        );
 });

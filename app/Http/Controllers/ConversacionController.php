@@ -112,15 +112,15 @@ class ConversacionController extends Controller
 
                 if ($contenidoMensaje === '') {
                     if ($tieneImagenYAudio) {
-                        $contenidoMensaje = 'Imagen y audio adjuntos. Procesamiento pendiente.';
+                        $contenidoMensaje = 'Imagen y audio adjuntos.';
                     } elseif (! empty($archivosImagenes)) {
-                        $contenidoMensaje = 'Imagen adjunta para analisis.';
+                        $contenidoMensaje = 'Imagen adjunta.';
                     } elseif ($archivoAudio instanceof UploadedFile) {
-                        $contenidoMensaje = 'Audio adjunto. Transcripcion pendiente.';
+                        $contenidoMensaje = 'Audio adjunto.';
                     }
                 } elseif ($tieneImagenYAudio) {
-                    // Si tiene texto e imagen+audio, el texto ya está en $contenidoMensaje
-                    // pero podemos añadir una nota interna o simplemente dejarlo así.
+                    // Si tiene texto e imagen+audio, el texto ya estÃ¡ en $contenidoMensaje
+                    // pero podemos aÃ±adir una nota interna o simplemente dejarlo asÃ­.
                 }
 
                 $mensajeUsuario = $conversacion->mensajes()->create([
@@ -144,7 +144,7 @@ class ConversacionController extends Controller
                         'contenido' => 'Estoy transcribiendo tu audio para analizar la imagen. En un momento tendré la respuesta.',
                         'estado_ia' => 'procesando',
                     ]);
- 
+
                     $procesamientoImagenAudioPendiente = [
                         'mensaje_usuario_id' => $mensajeUsuario->id,
                         'audio_mensaje_id' => $audioGuardado->id,
@@ -174,7 +174,7 @@ class ConversacionController extends Controller
                     $mensajeAsistente = $conversacion->mensajes()->create([
                         'user_id' => null,
                         'rol' => 'asistente',
-                        'contenido' => 'Estoy transcribiendo tu audio. En un momento tendre la respuesta.',
+                        'contenido' => 'Estoy transcribiendo tu audio. En un momento tendré la respuesta.',
                         'estado_ia' => 'procesando',
                     ]);
 
@@ -184,10 +184,31 @@ class ConversacionController extends Controller
                         'mensaje_asistente_id' => $mensajeAsistente->id,
                     ];
                 } elseif ($contenido !== '') {
+                    $respuestaAsistente = $this->mensajeErrorRespuestaGenerica();
+                    $estadoRespuestaAsistente = 'error';
+                    $errorRespuestaAsistente = $respuestaAsistente;
+
+                    try {
+                        $respuestaGenerada = trim($this->servicioIA->generarRespuesta($contenido, $conversacion));
+                    } catch (Throwable $exception) {
+                        report($exception);
+                        $respuestaGenerada = $this->mensajeErrorRespuestaGenerica();
+                    }
+
+                    if ($this->respuestaIndicaErrorDeGeneracion($respuestaGenerada)) {
+                        $respuestaAsistente = $this->normalizarMensajeErrorDeGeneracion($respuestaGenerada);
+                    } else {
+                        $respuestaAsistente = $respuestaGenerada;
+                        $estadoRespuestaAsistente = 'completado';
+                        $errorRespuestaAsistente = null;
+                    }
+
                     $conversacion->mensajes()->create([
                         'user_id' => null,
                         'rol' => 'asistente',
-                        'contenido' => $this->servicioIA->generarRespuesta($contenido, $conversacion),
+                        'contenido' => $respuestaAsistente,
+                        'estado_ia' => $estadoRespuestaAsistente,
+                        'error_ia' => $errorRespuestaAsistente,
                     ]);
                 }
             });
@@ -359,10 +380,52 @@ class ConversacionController extends Controller
         return trim(explode(';', $mimeTypeNormalizado)[0]);
     }
 
+    private function respuestaIndicaErrorDeGeneracion(string $respuesta): bool
+    {
+        $respuestaNormalizada = $this->normalizarTexto($respuesta);
+
+        if ($respuestaNormalizada === '') {
+            return true;
+        }
+
+        return str_contains($respuestaNormalizada, 'servicio de ia no respondi')
+            || str_contains($respuestaNormalizada, 'temporalmente inestable')
+            || str_contains($respuestaNormalizada, 'temporalmente ocupado')
+            || str_contains($respuestaNormalizada, 'no pude obtener una respuesta de gemini')
+            || str_contains($respuestaNormalizada, 'no pude obtener una respuesta del asistente')
+            || str_contains($respuestaNormalizada, 'configuracion ssl')
+            || str_contains($respuestaNormalizada, 'configuración ssl')
+            || str_contains($respuestaNormalizada, 'configuracion de gemini')
+            || str_contains($respuestaNormalizada, 'configuración de gemini')
+            || str_contains($respuestaNormalizada, 'limite temporal de consultas')
+            || str_contains($respuestaNormalizada, 'límite temporal de consultas');
+    }
+
+    private function normalizarMensajeErrorDeGeneracion(string $respuesta): string
+    {
+        $respuesta = trim($respuesta);
+
+        if ($respuesta === '') {
+            return $this->mensajeErrorRespuestaGenerica();
+        }
+
+        return $respuesta;
+    }
+
+    private function mensajeErrorRespuestaGenerica(): string
+    {
+        return 'El servicio de IA no respondió a tiempo o está temporalmente inestable. Intenta de nuevo en breve.';
+    }
+
+    private function normalizarTexto(string $texto): string
+    {
+        return mb_strtolower(trim($texto));
+    }
+
     private function contenidoEsContextoGuiadoSoloImagen(string $contenido): bool
     {
         return (bool) preg_match(
-            '/^Cultivo seleccionado:\s*.+?\.\s*El usuario adjunt[oó]\s+(?:una imagen|\d+\s+im[aá]genes|varias\s+im[aá]genes)\s+para an[aá]lisis\.\s*$/iu',
+            '/^Cultivo seleccionado:\s*.+?\.\s*El usuario adjunt[oÃ³]\s+(?:una imagen|\d+\s+im[aÃ¡]genes|varias\s+im[aÃ¡]genes)\s+para an[aÃ¡]lisis\.\s*$/iu',
             trim($contenido)
         );
     }
