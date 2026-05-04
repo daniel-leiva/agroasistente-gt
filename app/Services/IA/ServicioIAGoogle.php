@@ -9,9 +9,16 @@ use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class ServicioIAGoogle implements ServicioIA
 {
+    private const int CONNECT_TIMEOUT_SECONDS = 3;
+
+    private const int AUDIO_TRANSCRIPTION_TIMEOUT_SECONDS = 12;
+
+    private const int TEXT_RESPONSE_TIMEOUT_SECONDS = 8;
+
     private const string PROMPT_DEL_SISTEMA = <<<'TEXT'
 Eres AgroAsistente GT, un asistente agricola practico para Guatemala.
 Responde solo sobre agricultura, cultivos, plagas, enfermedades, manejo del cultivo y uso del sistema.
@@ -126,9 +133,8 @@ TEXT;
             $response = Http::baseUrl($baseUrl)
                 ->acceptJson()
                 ->asJson()
-                ->connectTimeout(15)
-                ->timeout(30)
-                ->retry(1, 1000)
+                ->connectTimeout(self::CONNECT_TIMEOUT_SECONDS)
+                ->timeout(self::AUDIO_TRANSCRIPTION_TIMEOUT_SECONDS)
                 ->withQueryParameters(['key' => $apiKey])
                 ->post("models/{$modelo}:generateContent", [
                     'contents' => [[
@@ -148,11 +154,22 @@ TEXT;
         } catch (ConnectionException $exception) {
             $this->registrarErrorDeConexion($exception, $conversacion, $modelo);
 
-            return $this->resultadoFallbackTranscripcion('No pude transcribir el audio porque el servicio de IA no respondio a tiempo. Intenta de nuevo en breve.');
+            return $this->resultadoFallbackTranscripcion($this->mensajeErrorConexionTranscripcion($exception));
         } catch (RequestException $exception) {
             $this->registrarErrorDelProveedor($exception, $conversacion, $modelo);
 
             return $this->resultadoFallbackTranscripcion('No pude transcribir el audio porque Gemini devolvio un error. Intenta de nuevo en breve.');
+        } catch (Throwable $exception) {
+            Log::warning('Gemini transcription unexpected error', [
+                'exception_class' => $exception::class,
+                'conversation_id' => $conversacion->getKey(),
+                'model' => $modelo,
+                'message_preview' => $this->resumirTexto($exception->getMessage()),
+            ]);
+
+            report($exception);
+
+            return $this->resultadoFallbackTranscripcion('No pude transcribir el audio porque ocurrio un error inesperado. Intenta de nuevo en breve.');
         }
 
         $texto = collect($response->json('candidates.0.content.parts', []))
@@ -465,9 +482,8 @@ TEXT;
             $response = Http::baseUrl($baseUrl)
                 ->acceptJson()
                 ->asJson()
-                ->connectTimeout(10)
-                ->timeout(20)
-                ->retry(2, 500)
+                ->connectTimeout(self::CONNECT_TIMEOUT_SECONDS)
+                ->timeout(self::TEXT_RESPONSE_TIMEOUT_SECONDS)
                 ->withQueryParameters([
                     'key' => $apiKey,
                 ])
@@ -483,11 +499,22 @@ TEXT;
         } catch (ConnectionException $exception) {
             $this->registrarErrorDeConexion($exception, $conversacion, $modelo);
 
-            return $this->mensajeErrorDeConexion();
+            return $this->mensajeErrorDeConexion($exception);
         } catch (RequestException $exception) {
             $this->registrarErrorDelProveedor($exception, $conversacion, $modelo);
 
             return $this->mensajeParaErrorDelProveedor($exception);
+        } catch (Throwable $exception) {
+            Log::warning('Gemini response unexpected error', [
+                'exception_class' => $exception::class,
+                'conversation_id' => $conversacion->getKey(),
+                'model' => $modelo,
+                'message_preview' => $this->resumirTexto($exception->getMessage()),
+            ]);
+
+            report($exception);
+
+            return $this->mensajeErrorGenerico();
         }
 
         $texto = collect($response->json('candidates.0.content.parts', []))
@@ -578,9 +605,30 @@ TEXT;
         return $this->mensajeErrorGenerico();
     }
 
-    protected function mensajeErrorDeConexion(): string
+    protected function mensajeErrorConexionTranscripcion(ConnectionException $exception): string
     {
+        if ($this->esErrorSsl($exception)) {
+            return 'No pude transcribir el audio porque la configuracion SSL del servidor necesita revisarse.';
+        }
+
+        return 'No pude transcribir el audio porque el servicio de IA no respondio a tiempo. Intenta de nuevo en breve.';
+    }
+
+    protected function mensajeErrorDeConexion(ConnectionException $exception): string
+    {
+        if ($this->esErrorSsl($exception)) {
+            return 'No puedo responder en este momento porque la configuracion SSL del servidor necesita revisarse.';
+        }
+
         return $this->mensajeErrorTemporal();
+    }
+
+    protected function esErrorSsl(ConnectionException $exception): bool
+    {
+        $mensaje = strtolower($exception->getMessage());
+
+        return str_contains($mensaje, 'curl error 60')
+            || str_contains($mensaje, 'certificate');
     }
 
     protected function mensajeErrorTemporal(): string

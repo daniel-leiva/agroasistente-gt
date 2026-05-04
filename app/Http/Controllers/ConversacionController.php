@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Contracts\ServicioIA;
 use App\Enums\EstadoConversacion;
+use App\Jobs\ProcesarAudioMensajeConIA;
 use App\Models\AudioMensaje;
 use App\Models\Conversacion;
 use App\Models\ImagenMensaje;
@@ -99,9 +100,10 @@ class ConversacionController extends Controller
 
         $rutasImagenesGuardadas = [];
         $rutasAudiosGuardados = [];
+        $procesamientoAudioPendiente = null;
 
         try {
-            DB::transaction(function () use ($request, $conversacion, $contenido, $archivosImagenes, $archivoAudio, &$rutasImagenesGuardadas, &$rutasAudiosGuardados): void {
+            DB::transaction(function () use ($request, $conversacion, $contenido, $archivosImagenes, $archivoAudio, &$rutasImagenesGuardadas, &$rutasAudiosGuardados, &$procesamientoAudioPendiente): void {
                 $contenidoMensaje = $contenido;
                 $esMensajeSoloAudio = $contenido === '' && empty($archivosImagenes) && $archivoAudio instanceof UploadedFile;
 
@@ -117,6 +119,7 @@ class ConversacionController extends Controller
                     'user_id' => $request->user()->id,
                     'rol' => 'usuario',
                     'contenido' => $contenidoMensaje,
+                    'estado_ia' => $esMensajeSoloAudio ? 'procesando' : 'completado',
                 ]);
 
                 $imagenesGuardadas = $this->guardarImagenes($mensajeUsuario->id, $archivosImagenes, $rutasImagenesGuardadas);
@@ -147,35 +150,18 @@ class ConversacionController extends Controller
                         'contenido' => $resultado['respuesta_texto'],
                     ]);
                 } elseif ($esMensajeSoloAudio && $audioGuardado instanceof AudioMensaje) {
-                    $resultadoTranscripcion = $this->transcribirAudioGuardado($audioGuardado, $conversacion);
-                    $transcripcion = $resultadoTranscripcion['transcripcion'];
-                    $errorTranscripcion = $resultadoTranscripcion['error'];
+                    $mensajeAsistente = $conversacion->mensajes()->create([
+                        'user_id' => null,
+                        'rol' => 'asistente',
+                        'contenido' => 'Estoy transcribiendo tu audio. En un momento tendre la respuesta.',
+                        'estado_ia' => 'procesando',
+                    ]);
 
-                    if (is_string($transcripcion) && trim($transcripcion) !== '') {
-                        $mensajeUsuario->update([
-                            'contenido' => 'Transcripcion del audio: '.trim($transcripcion),
-                        ]);
-
-                        $conversacion->mensajes()->create([
-                            'user_id' => null,
-                            'rol' => 'asistente',
-                            'contenido' => $this->servicioIA->generarRespuesta($transcripcion, $conversacion),
-                        ]);
-                    } else {
-                        $mensajeError = is_string($errorTranscripcion) && trim($errorTranscripcion) !== ''
-                            ? trim($errorTranscripcion)
-                            : 'No pude transcribir el audio. Intenta grabarlo de nuevo con menos ruido.';
-
-                        $mensajeUsuario->update([
-                            'contenido' => 'Audio adjunto. '.$mensajeError,
-                        ]);
-
-                        $conversacion->mensajes()->create([
-                            'user_id' => null,
-                            'rol' => 'asistente',
-                            'contenido' => $mensajeError,
-                        ]);
-                    }
+                    $procesamientoAudioPendiente = [
+                        'mensaje_usuario_id' => $mensajeUsuario->id,
+                        'audio_mensaje_id' => $audioGuardado->id,
+                        'mensaje_asistente_id' => $mensajeAsistente->id,
+                    ];
                 } elseif ($contenido !== '') {
                     $conversacion->mensajes()->create([
                         'user_id' => null,
@@ -194,6 +180,14 @@ class ConversacionController extends Controller
             }
 
             throw $exception;
+        }
+
+        if ($procesamientoAudioPendiente !== null) {
+            ProcesarAudioMensajeConIA::dispatch(
+                $procesamientoAudioPendiente['mensaje_usuario_id'],
+                $procesamientoAudioPendiente['audio_mensaje_id'],
+                $procesamientoAudioPendiente['mensaje_asistente_id'],
+            )->onConnection('database');
         }
 
         return back();
@@ -358,61 +352,5 @@ class ConversacionController extends Controller
         }
 
         return $resultado;
-    }
-
-    /**
-     * @return array{transcripcion: string|null, error: string|null}
-     */
-    private function transcribirAudioGuardado(AudioMensaje $audioMensaje, Conversacion $conversacion): array
-    {
-        try {
-            $contenido = Storage::disk('private')->get($audioMensaje->ruta_almacenamiento);
-
-            if ($contenido === null) {
-                return [
-                    'transcripcion' => null,
-                    'error' => 'No pude transcribir el audio porque no encontre el archivo guardado.',
-                ];
-            }
-
-            return $this->servicioIA->transcribirAudio(
-                base64_encode($contenido),
-                $this->mimeTypeAudioParaIA($audioMensaje),
-                $conversacion
-            );
-        } catch (Throwable $exception) {
-            report($exception);
-
-            return [
-                'transcripcion' => null,
-                'error' => 'No pude transcribir el audio en este momento. Intenta de nuevo en breve.',
-            ];
-        }
-    }
-
-    private function mimeTypeAudioParaIA(AudioMensaje $audioMensaje): string
-    {
-        $mimeType = $this->normalizarMimeType($audioMensaje->tipo_mime);
-
-        if ($mimeType !== '') {
-            return $this->normalizarMimeTypeAudioParaIA($mimeType);
-        }
-
-        $mimeTypeDetectado = Storage::disk('private')->mimeType($audioMensaje->ruta_almacenamiento);
-
-        if (is_string($mimeTypeDetectado)) {
-            $mimeType = $this->normalizarMimeType($mimeTypeDetectado);
-        }
-
-        return $mimeType !== '' ? $this->normalizarMimeTypeAudioParaIA($mimeType) : 'audio/webm';
-    }
-
-    private function normalizarMimeTypeAudioParaIA(string $mimeType): string
-    {
-        if ($mimeType === 'video/webm') {
-            return 'audio/webm';
-        }
-
-        return $mimeType;
     }
 }

@@ -1,29 +1,24 @@
 <?php
 
 use App\Contracts\ServicioIA;
+use App\Jobs\ProcesarAudioMensajeConIA;
 use App\Models\Conversacion;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 
 uses(RefreshDatabase::class);
 
-test('audio solo genera transcripcion y respuesta textual', function () {
+test('audio solo guarda mensajes procesando y despacha job de ia', function () {
     Storage::fake('private');
+    Queue::fake();
 
     $servicioMock = Mockery::mock(ServicioIA::class);
-    $servicioMock->shouldReceive('transcribirAudio')
-        ->once()
-        ->with(Mockery::on(fn (string $audioBase64): bool => base64_decode($audioBase64, true) !== false), Mockery::type('string'), Mockery::type(Conversacion::class))
-        ->andReturn([
-            'transcripcion' => 'Mi maiz tiene manchas en las hojas',
-            'error' => null,
-        ]);
-    $servicioMock->shouldReceive('generarRespuesta')
-        ->once()
-        ->with('Mi maiz tiene manchas en las hojas', Mockery::type(Conversacion::class))
-        ->andReturn('Probablemente es un problema foliar. Revisa el enves de las hojas.');
+    $servicioMock->shouldNotReceive('transcribirAudio');
+    $servicioMock->shouldNotReceive('generarRespuesta');
     $servicioMock->shouldNotReceive('analizarImagenes');
     $this->app->instance(ServicioIA::class, $servicioMock);
 
@@ -45,10 +40,11 @@ test('audio solo genera transcripcion y respuesta textual', function () {
 
     expect($mensajes)->toHaveCount(2)
         ->and($mensajes[0]->rol)->toBe('usuario')
-        ->and($mensajes[0]->contenido)->toContain('Transcripcion del audio')
-        ->and($mensajes[0]->contenido)->toContain('Mi maiz tiene manchas')
+        ->and($mensajes[0]->contenido)->toContain('Transcripcion pendiente')
+        ->and($mensajes[0]->estado_ia)->toBe('procesando')
         ->and($mensajes[1]->rol)->toBe('asistente')
-        ->and($mensajes[1]->contenido)->toContain('problema foliar');
+        ->and($mensajes[1]->contenido)->toContain('Estoy transcribiendo tu audio')
+        ->and($mensajes[1]->estado_ia)->toBe('procesando');
 
     $audioGuardado = $mensajes[0]->audios()->first();
 
@@ -57,22 +53,129 @@ test('audio solo genera transcripcion y respuesta textual', function () {
         ->and($audioGuardado->tipo_mime)->toContain('audio');
 
     Storage::disk('private')->assertExists($audioGuardado->ruta_almacenamiento);
+
+    Queue::assertPushed(ProcesarAudioMensajeConIA::class, function (ProcesarAudioMensajeConIA $job) use ($mensajes, $audioGuardado): bool {
+        return $job->mensajeUsuarioId === $mensajes[0]->id
+            && $job->audioMensajeId === $audioGuardado->id
+            && $job->mensajeAsistenteId === $mensajes[1]->id;
+    });
 });
 
-test('audio grabado con mime type que incluye codecs es aceptado', function () {
+test('job de audio genera transcripcion y respuesta textual', function () {
     Storage::fake('private');
+
+    $user = User::factory()->create();
+    $conversacion = Conversacion::factory()->create(['user_id' => $user->id]);
+    $mensajeUsuario = $conversacion->mensajes()->create([
+        'user_id' => $user->id,
+        'rol' => 'usuario',
+        'contenido' => 'Audio adjunto. Transcripcion pendiente.',
+        'estado_ia' => 'procesando',
+    ]);
+    $mensajeAsistente = $conversacion->mensajes()->create([
+        'user_id' => null,
+        'rol' => 'asistente',
+        'contenido' => 'Estoy transcribiendo tu audio. En un momento tendre la respuesta.',
+        'estado_ia' => 'procesando',
+    ]);
+    $ruta = 'audios_chat/consulta.webm';
+    Storage::disk('private')->put($ruta, 'fake-audio-bytes');
+    $audioGuardado = $mensajeUsuario->audios()->create([
+        'ruta_almacenamiento' => $ruta,
+        'nombre_original' => 'consulta.webm',
+        'tipo_mime' => 'audio/webm',
+        'tamano_bytes' => 1024,
+        'duracion_segundos' => null,
+    ]);
+
+    $servicioMock = Mockery::mock(ServicioIA::class);
+    $servicioMock->shouldReceive('transcribirAudio')
+        ->once()
+        ->with(Mockery::on(fn (string $audioBase64): bool => base64_decode($audioBase64, true) === 'fake-audio-bytes'), 'audio/webm', Mockery::type(Conversacion::class))
+        ->andReturn([
+            'transcripcion' => 'Mi maiz tiene manchas en las hojas',
+            'error' => null,
+        ]);
+    $servicioMock->shouldReceive('generarRespuesta')
+        ->once()
+        ->with('Mi maiz tiene manchas en las hojas', Mockery::type(Conversacion::class))
+        ->andReturn('Probablemente es un problema foliar. Revisa el enves de las hojas.');
+    $servicioMock->shouldNotReceive('analizarImagenes');
+
+    (new ProcesarAudioMensajeConIA($mensajeUsuario->id, $audioGuardado->id, $mensajeAsistente->id))->handle($servicioMock);
+
+    $mensajes = $conversacion->mensajes()->oldest()->get();
+
+    expect($mensajes)->toHaveCount(2)
+        ->and($mensajes[0]->rol)->toBe('usuario')
+        ->and($mensajes[0]->contenido)->toContain('Transcripcion del audio')
+        ->and($mensajes[0]->contenido)->toContain('Mi maiz tiene manchas')
+        ->and($mensajes[0]->estado_ia)->toBe('completado')
+        ->and($mensajes[1]->rol)->toBe('asistente')
+        ->and($mensajes[1]->contenido)->toContain('problema foliar')
+        ->and($mensajes[1]->estado_ia)->toBe('completado');
+});
+
+test('job de audio conserva transcripcion cuando falla generacion de respuesta', function () {
+    Storage::fake('private');
+
+    $user = User::factory()->create();
+    $conversacion = Conversacion::factory()->create(['user_id' => $user->id]);
+    $mensajeUsuario = $conversacion->mensajes()->create([
+        'user_id' => $user->id,
+        'rol' => 'usuario',
+        'contenido' => 'Audio adjunto. Transcripcion pendiente.',
+        'estado_ia' => 'procesando',
+    ]);
+    $mensajeAsistente = $conversacion->mensajes()->create([
+        'user_id' => null,
+        'rol' => 'asistente',
+        'contenido' => 'Estoy transcribiendo tu audio. En un momento tendre la respuesta.',
+        'estado_ia' => 'procesando',
+    ]);
+    $ruta = 'audios_chat/consulta.webm';
+    Storage::disk('private')->put($ruta, 'fake-audio-bytes');
+    $audioGuardado = $mensajeUsuario->audios()->create([
+        'ruta_almacenamiento' => $ruta,
+        'nombre_original' => 'consulta.webm',
+        'tipo_mime' => 'audio/webm',
+        'tamano_bytes' => 1024,
+        'duracion_segundos' => null,
+    ]);
 
     $servicioMock = Mockery::mock(ServicioIA::class);
     $servicioMock->shouldReceive('transcribirAudio')
         ->once()
         ->andReturn([
-            'transcripcion' => 'Consulta sobre frijol',
+            'transcripcion' => 'Mi maiz tiene gusanos en las hojas',
             'error' => null,
         ]);
     $servicioMock->shouldReceive('generarRespuesta')
         ->once()
-        ->with('Consulta sobre frijol', Mockery::type(Conversacion::class))
-        ->andReturn('Respuesta a la transcripcion.');
+        ->with('Mi maiz tiene gusanos en las hojas', Mockery::type(Conversacion::class))
+        ->andThrow(new ConnectionException('cURL error 28: Operation timed out'));
+    $servicioMock->shouldNotReceive('analizarImagenes');
+
+    (new ProcesarAudioMensajeConIA($mensajeUsuario->id, $audioGuardado->id, $mensajeAsistente->id))->handle($servicioMock);
+
+    $mensajes = $conversacion->mensajes()->oldest()->get();
+
+    expect($mensajes)->toHaveCount(2)
+        ->and($mensajes[0]->contenido)->toContain('Transcripcion del audio')
+        ->and($mensajes[0]->contenido)->toContain('Mi maiz tiene gusanos')
+        ->and($mensajes[0]->estado_ia)->toBe('completado')
+        ->and($mensajes[1]->contenido)->toContain('Ya transcribi tu audio')
+        ->and($mensajes[1]->contenido)->toContain('no pude completar la respuesta')
+        ->and($mensajes[1]->estado_ia)->toBe('error');
+});
+
+test('audio grabado con mime type que incluye codecs es aceptado', function () {
+    Storage::fake('private');
+    Queue::fake();
+
+    $servicioMock = Mockery::mock(ServicioIA::class);
+    $servicioMock->shouldNotReceive('transcribirAudio');
+    $servicioMock->shouldNotReceive('generarRespuesta');
     $servicioMock->shouldNotReceive('analizarImagenes');
     $this->app->instance(ServicioIA::class, $servicioMock);
 
@@ -95,19 +198,46 @@ test('audio grabado con mime type que incluye codecs es aceptado', function () {
 
     expect($mensajeUsuario)->not->toBeNull()
         ->and($mensajeUsuario->rol)->toBe('usuario')
-        ->and($mensajeUsuario->contenido)->toContain('Transcripcion del audio')
+        ->and($mensajeUsuario->contenido)->toContain('Transcripcion pendiente')
+        ->and($mensajeUsuario->estado_ia)->toBe('procesando')
         ->and($mensajeUsuario->audios()->count())->toBe(1)
         ->and($conversacion->mensajes()->count())->toBe(2);
+
+    Queue::assertPushed(ProcesarAudioMensajeConIA::class);
 });
 
-test('audio guardado como video webm se envia a gemini como audio webm', function () {
+test('job envia audio guardado como video webm a gemini como audio webm', function () {
     Storage::fake('private');
+
+    $user = User::factory()->create();
+    $conversacion = Conversacion::factory()->create(['user_id' => $user->id]);
+    $mensajeUsuario = $conversacion->mensajes()->create([
+        'user_id' => $user->id,
+        'rol' => 'usuario',
+        'contenido' => 'Audio adjunto. Transcripcion pendiente.',
+        'estado_ia' => 'procesando',
+    ]);
+    $mensajeAsistente = $conversacion->mensajes()->create([
+        'user_id' => null,
+        'rol' => 'asistente',
+        'contenido' => 'Estoy transcribiendo tu audio. En un momento tendre la respuesta.',
+        'estado_ia' => 'procesando',
+    ]);
+    $ruta = 'audios_chat/consulta.webm';
+    Storage::disk('private')->put($ruta, 'fake-audio-bytes');
+    $audioGuardado = $mensajeUsuario->audios()->create([
+        'ruta_almacenamiento' => $ruta,
+        'nombre_original' => 'consulta.webm',
+        'tipo_mime' => 'video/webm',
+        'tamano_bytes' => 1024,
+        'duracion_segundos' => null,
+    ]);
 
     $servicioMock = Mockery::mock(ServicioIA::class);
     $servicioMock->shouldReceive('transcribirAudio')
         ->once()
         ->with(
-            Mockery::on(fn (string $audioBase64): bool => base64_decode($audioBase64, true) !== false),
+            Mockery::on(fn (string $audioBase64): bool => base64_decode($audioBase64, true) === 'fake-audio-bytes'),
             'audio/webm',
             Mockery::type(Conversacion::class)
         )
@@ -119,6 +249,21 @@ test('audio guardado como video webm se envia a gemini como audio webm', functio
         ->once()
         ->with('Mi cafe tiene hojas amarillas', Mockery::type(Conversacion::class))
         ->andReturn('Respuesta basada en audio webm.');
+    $servicioMock->shouldNotReceive('analizarImagenes');
+
+    (new ProcesarAudioMensajeConIA($mensajeUsuario->id, $audioGuardado->id, $mensajeAsistente->id))->handle($servicioMock);
+
+    expect($audioGuardado->tipo_mime)->toBe('video/webm')
+        ->and($mensajeAsistente->refresh()->contenido)->toBe('Respuesta basada en audio webm.');
+});
+
+test('audio guardado como video webm conserva mime original y despacha job', function () {
+    Storage::fake('private');
+    Queue::fake();
+
+    $servicioMock = Mockery::mock(ServicioIA::class);
+    $servicioMock->shouldNotReceive('transcribirAudio');
+    $servicioMock->shouldNotReceive('generarRespuesta');
     $servicioMock->shouldNotReceive('analizarImagenes');
     $this->app->instance(ServicioIA::class, $servicioMock);
 
@@ -143,6 +288,8 @@ test('audio guardado como video webm se envia a gemini como audio webm', functio
     expect($audioGuardado)->not->toBeNull()
         ->and($audioGuardado->tipo_mime)->toBe('video/webm')
         ->and($conversacion->mensajes()->count())->toBe(2);
+
+    Queue::assertPushed(ProcesarAudioMensajeConIA::class);
 });
 
 test('audio con tipo no permitido es rechazado por validacion', function () {
@@ -280,6 +427,30 @@ test('audio con imagen mantiene analisis de imagen y conserva audio', function (
 test('error de transcripcion no rompe guardado de audio ni flujo de chat', function () {
     Storage::fake('private');
 
+    $user = User::factory()->create();
+    $conversacion = Conversacion::factory()->create(['user_id' => $user->id]);
+    $mensajeUsuario = $conversacion->mensajes()->create([
+        'user_id' => $user->id,
+        'rol' => 'usuario',
+        'contenido' => 'Audio adjunto. Transcripcion pendiente.',
+        'estado_ia' => 'procesando',
+    ]);
+    $mensajeAsistente = $conversacion->mensajes()->create([
+        'user_id' => null,
+        'rol' => 'asistente',
+        'contenido' => 'Estoy transcribiendo tu audio. En un momento tendre la respuesta.',
+        'estado_ia' => 'procesando',
+    ]);
+    $ruta = 'audios_chat/consulta.webm';
+    Storage::disk('private')->put($ruta, 'fake-audio-bytes');
+    $audioGuardado = $mensajeUsuario->audios()->create([
+        'ruta_almacenamiento' => $ruta,
+        'nombre_original' => 'consulta.webm',
+        'tipo_mime' => 'audio/webm',
+        'tamano_bytes' => 1024,
+        'duracion_segundos' => null,
+    ]);
+
     $servicioMock = Mockery::mock(ServicioIA::class);
     $servicioMock->shouldReceive('transcribirAudio')
         ->once()
@@ -289,29 +460,17 @@ test('error de transcripcion no rompe guardado de audio ni flujo de chat', funct
         ]);
     $servicioMock->shouldNotReceive('generarRespuesta');
     $servicioMock->shouldNotReceive('analizarImagenes');
-    $this->app->instance(ServicioIA::class, $servicioMock);
 
-    $user = User::factory()->create();
-    $conversacion = Conversacion::factory()->create(['user_id' => $user->id]);
-    $token = 'test-token';
-    $audio = UploadedFile::fake()->create('consulta.webm', 200, 'audio/webm');
-
-    $this->withSession(['_token' => $token])
-        ->actingAs($user)
-        ->post("/conversaciones/{$conversacion->id}/mensajes", [
-            '_token' => $token,
-            'contenido' => '',
-            'audio' => $audio,
-        ])
-        ->assertRedirect();
+    (new ProcesarAudioMensajeConIA($mensajeUsuario->id, $audioGuardado->id, $mensajeAsistente->id))->handle($servicioMock);
 
     $mensajes = $conversacion->mensajes()->oldest()->get();
-    $audioGuardado = $mensajes[0]->audios()->first();
 
     expect($mensajes)->toHaveCount(2)
         ->and($mensajes[0]->contenido)->toContain('No pude transcribir el audio')
+        ->and($mensajes[0]->estado_ia)->toBe('error')
         ->and($mensajes[1]->rol)->toBe('asistente')
         ->and($mensajes[1]->contenido)->toContain('No pude transcribir el audio')
+        ->and($mensajes[1]->estado_ia)->toBe('error')
         ->and($audioGuardado)->not->toBeNull();
 
     Storage::disk('private')->assertExists($audioGuardado->ruta_almacenamiento);

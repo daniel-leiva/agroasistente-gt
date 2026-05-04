@@ -76,6 +76,64 @@ test('transcribirAudio envia audio inline a gemini y devuelve texto limpio', fun
         ->and($resultado['error'])->toBeNull();
 });
 
+test('transcribirAudio devuelve error claro cuando gemini no responde a tiempo', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-3.1-flash-lite-preview');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Log::spy();
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => function () {
+            throw new ConnectionException('cURL error 28: Operation timed out');
+        },
+    ]);
+
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+
+    $resultado = app(ServicioIAGoogle::class)->transcribirAudio(base64_encode('fake-audio-bytes'), 'audio/webm', $conversacion);
+
+    expect($resultado['transcripcion'])->toBeNull()
+        ->and($resultado['error'])->toBe('No pude transcribir el audio porque el servicio de IA no respondio a tiempo. Intenta de nuevo en breve.');
+
+    Log::shouldHaveReceived('warning')
+        ->once()
+        ->withArgs(function (string $message, array $context) use ($conversacion): bool {
+            return $message === 'Gemini connection error'
+                && $context['conversation_id'] === $conversacion->id
+                && $context['message_preview'] === 'cURL error 28: Operation timed out';
+        });
+});
+
+test('transcribirAudio devuelve error de configuracion ssl cuando falla certificado', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-3.1-flash-lite-preview');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Log::spy();
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => function () {
+            throw new ConnectionException('cURL error 60: SSL certificate OpenSSL verify result: unable to get local issuer certificate');
+        },
+    ]);
+
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+
+    $resultado = app(ServicioIAGoogle::class)->transcribirAudio(base64_encode('fake-audio-bytes'), 'audio/webm', $conversacion);
+
+    expect($resultado['transcripcion'])->toBeNull()
+        ->and($resultado['error'])->toBe('No pude transcribir el audio porque la configuracion SSL del servidor necesita revisarse.');
+
+    Log::shouldHaveReceived('warning')
+        ->once()
+        ->withArgs(function (string $message, array $context) use ($conversacion): bool {
+            return $message === 'Gemini connection error'
+                && $context['conversation_id'] === $conversacion->id
+                && str_contains($context['message_preview'], 'cURL error 60');
+        });
+});
+
 test('servicio ia mantiene soporte para cultivos vigentes', function () {
     config()->set('ia.gemini.api_key', 'gemini-test-key');
     config()->set('ia.gemini.modelo', 'gemini-test-model');
@@ -379,6 +437,34 @@ test('servicio ia devuelve mensaje temporal cuando hay timeout o falla de red', 
             return $message === 'Gemini connection error'
                 && $context['conversation_id'] === $conversacion->id
                 && $context['message_preview'] === 'cURL error 28: Operation timed out';
+        });
+});
+
+test('servicio ia devuelve mensaje de configuracion ssl cuando falla certificado', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-test-model');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Log::spy();
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => function () {
+            throw new ConnectionException('SSL certificate problem: unable to get local issuer certificate');
+        },
+    ]);
+
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+
+    $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Consulta sobre sandia', $conversacion);
+
+    expect($respuesta)->toBe('No puedo responder en este momento porque la configuracion SSL del servidor necesita revisarse.');
+
+    Log::shouldHaveReceived('warning')
+        ->once()
+        ->withArgs(function (string $message, array $context) use ($conversacion): bool {
+            return $message === 'Gemini connection error'
+                && $context['conversation_id'] === $conversacion->id
+                && str_contains($context['message_preview'], 'certificate');
         });
 });
 

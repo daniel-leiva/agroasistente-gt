@@ -1,5 +1,5 @@
 ﻿<script setup lang="ts">
-import { Head, Link, setLayoutProps, useForm } from '@inertiajs/vue3';
+import { Head, Link, setLayoutProps, useForm, usePoll } from '@inertiajs/vue3';
 import { ChevronLeft, Send, User, Bot, Paperclip, X, ImageIcon, AlertTriangle, Mic, Square, Trash2 } from 'lucide-vue-next';
 import { computed, watch, watchEffect, ref, onMounted, onBeforeUnmount } from 'vue';
 import audios from '@/routes/audios';
@@ -33,6 +33,9 @@ type Mensaje = {
     id: number;
     rol: 'usuario' | 'asistente';
     contenido: string;
+    estado_ia: 'pendiente' | 'procesando' | 'completado' | 'error' | null;
+    error_ia: string | null;
+    procesado_ia_en: string | null;
     created_at: string;
     imagenes: ImagenMensaje[];
     audios: AudioMensaje[];
@@ -194,6 +197,7 @@ const asistenteSolicitaCultivoSoportado = computed(() => {
 });
 
 const mostrarReorientacionCultivos = computed(() => !esConversacionVacia.value && asistenteSolicitaCultivoSoportado.value);
+const hayMensajesProcesando = computed(() => props.conversacion.mensajes.some((mensaje) => mensaje.estado_ia === 'procesando'));
 
 const previsualizaciones = ref<string[]>([]);
 const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -289,6 +293,35 @@ const scrollToBottom = () => {
         scrollContainer.value.scrollTop = scrollContainer.value.scrollHeight;
     }
 };
+
+const { start: iniciarPollingProcesamiento, stop: detenerPollingProcesamiento } = usePoll(
+    2000,
+    {
+        only: ['conversacion'],
+        onFinish: () => {
+            if (hayMensajesProcesando.value) {
+                setTimeout(scrollToBottom, 100);
+            }
+        },
+    },
+    {
+        autoStart: false,
+    },
+);
+
+watch(
+    hayMensajesProcesando,
+    (hayProcesamiento) => {
+        if (hayProcesamiento) {
+            iniciarPollingProcesamiento();
+
+            return;
+        }
+
+        detenerPollingProcesamiento();
+    },
+    { immediate: true },
+);
 
 const obtenerCompatibilidadGrabacion = (): {
     mediaDevices: boolean;
@@ -756,6 +789,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
     window.removeEventListener('keydown', manejarEscape);
+    detenerPollingProcesamiento();
 
     if (mediaRecorderRef.value && mediaRecorderRef.value.state !== 'inactive') {
         cancelandoGrabacion.value = true;

@@ -21,7 +21,17 @@ class Mensaje extends Model
         'user_id',
         'rol',
         'contenido',
+        'estado_ia',
+        'error_ia',
+        'procesado_ia_en',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'procesado_ia_en' => 'datetime',
+        ];
+    }
 
     public function conversacion(): BelongsTo
     {
