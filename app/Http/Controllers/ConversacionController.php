@@ -103,12 +103,13 @@ class ConversacionController extends Controller
         try {
             DB::transaction(function () use ($request, $conversacion, $contenido, $archivosImagenes, $archivoAudio, &$rutasImagenesGuardadas, &$rutasAudiosGuardados): void {
                 $contenidoMensaje = $contenido;
+                $esMensajeSoloAudio = $contenido === '' && empty($archivosImagenes) && $archivoAudio instanceof UploadedFile;
 
                 if ($contenidoMensaje === '') {
                     if (! empty($archivosImagenes)) {
                         $contenidoMensaje = 'Imagen adjunta para analisis.';
                     } elseif ($archivoAudio instanceof UploadedFile) {
-                        $contenidoMensaje = 'Audio adjunto. Aun no sera analizado por IA.';
+                        $contenidoMensaje = 'Audio adjunto. Transcripcion pendiente.';
                     }
                 }
 
@@ -119,9 +120,10 @@ class ConversacionController extends Controller
                 ]);
 
                 $imagenesGuardadas = $this->guardarImagenes($mensajeUsuario->id, $archivosImagenes, $rutasImagenesGuardadas);
+                $audioGuardado = null;
 
                 if ($archivoAudio instanceof UploadedFile) {
-                    $this->guardarAudio($mensajeUsuario->id, $archivoAudio, $rutasAudiosGuardados);
+                    $audioGuardado = $this->guardarAudio($mensajeUsuario->id, $archivoAudio, $rutasAudiosGuardados);
                 }
 
                 if (! empty($imagenesGuardadas)) {
@@ -144,6 +146,36 @@ class ConversacionController extends Controller
                         'rol' => 'asistente',
                         'contenido' => $resultado['respuesta_texto'],
                     ]);
+                } elseif ($esMensajeSoloAudio && $audioGuardado instanceof AudioMensaje) {
+                    $resultadoTranscripcion = $this->transcribirAudioGuardado($audioGuardado, $conversacion);
+                    $transcripcion = $resultadoTranscripcion['transcripcion'];
+                    $errorTranscripcion = $resultadoTranscripcion['error'];
+
+                    if (is_string($transcripcion) && trim($transcripcion) !== '') {
+                        $mensajeUsuario->update([
+                            'contenido' => 'Transcripcion del audio: '.trim($transcripcion),
+                        ]);
+
+                        $conversacion->mensajes()->create([
+                            'user_id' => null,
+                            'rol' => 'asistente',
+                            'contenido' => $this->servicioIA->generarRespuesta($transcripcion, $conversacion),
+                        ]);
+                    } else {
+                        $mensajeError = is_string($errorTranscripcion) && trim($errorTranscripcion) !== ''
+                            ? trim($errorTranscripcion)
+                            : 'No pude transcribir el audio. Intenta grabarlo de nuevo con menos ruido.';
+
+                        $mensajeUsuario->update([
+                            'contenido' => 'Audio adjunto. '.$mensajeError,
+                        ]);
+
+                        $conversacion->mensajes()->create([
+                            'user_id' => null,
+                            'rol' => 'asistente',
+                            'contenido' => $mensajeError,
+                        ]);
+                    }
                 } elseif ($contenido !== '') {
                     $conversacion->mensajes()->create([
                         'user_id' => null,
@@ -326,5 +358,61 @@ class ConversacionController extends Controller
         }
 
         return $resultado;
+    }
+
+    /**
+     * @return array{transcripcion: string|null, error: string|null}
+     */
+    private function transcribirAudioGuardado(AudioMensaje $audioMensaje, Conversacion $conversacion): array
+    {
+        try {
+            $contenido = Storage::disk('private')->get($audioMensaje->ruta_almacenamiento);
+
+            if ($contenido === null) {
+                return [
+                    'transcripcion' => null,
+                    'error' => 'No pude transcribir el audio porque no encontre el archivo guardado.',
+                ];
+            }
+
+            return $this->servicioIA->transcribirAudio(
+                base64_encode($contenido),
+                $this->mimeTypeAudioParaIA($audioMensaje),
+                $conversacion
+            );
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return [
+                'transcripcion' => null,
+                'error' => 'No pude transcribir el audio en este momento. Intenta de nuevo en breve.',
+            ];
+        }
+    }
+
+    private function mimeTypeAudioParaIA(AudioMensaje $audioMensaje): string
+    {
+        $mimeType = $this->normalizarMimeType($audioMensaje->tipo_mime);
+
+        if ($mimeType !== '') {
+            return $this->normalizarMimeTypeAudioParaIA($mimeType);
+        }
+
+        $mimeTypeDetectado = Storage::disk('private')->mimeType($audioMensaje->ruta_almacenamiento);
+
+        if (is_string($mimeTypeDetectado)) {
+            $mimeType = $this->normalizarMimeType($mimeTypeDetectado);
+        }
+
+        return $mimeType !== '' ? $this->normalizarMimeTypeAudioParaIA($mimeType) : 'audio/webm';
+    }
+
+    private function normalizarMimeTypeAudioParaIA(string $mimeType): string
+    {
+        if ($mimeType === 'video/webm') {
+            return 'audio/webm';
+        }
+
+        return $mimeType;
     }
 }

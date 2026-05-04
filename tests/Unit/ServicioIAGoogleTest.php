@@ -42,6 +42,40 @@ test('servicio ia restringe cultivos fuera del catalogo vigente', function () {
     expect($respuesta)->toBe('Por el momento solo puedo ayudarte con café, melón, sandía, maíz y frijol.');
 });
 
+test('transcribirAudio envia audio inline a gemini y devuelve texto limpio', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-3.1-flash-lite-preview');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => function (Request $request) {
+            expect($request->url())->toContain('/models/gemini-3.1-flash-lite-preview:generateContent');
+            expect($request['contents'][0]['role'])->toBe('user');
+            expect($request['contents'][0]['parts'][0]['text'])->toContain('Transcribe el audio');
+            expect($request['contents'][0]['parts'][1]['inline_data']['mime_type'])->toBe('audio/webm');
+            expect($request['contents'][0]['parts'][1]['inline_data']['data'])->toBe(base64_encode('fake-audio-bytes'));
+
+            return Http::response([
+                'candidates' => [[
+                    'content' => [
+                        'parts' => [
+                            ['text' => 'Transcripcion: Tengo plaga en mi maiz'],
+                        ],
+                    ],
+                ]],
+            ]);
+        },
+    ]);
+
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+
+    $resultado = app(ServicioIAGoogle::class)->transcribirAudio(base64_encode('fake-audio-bytes'), 'audio/webm', $conversacion);
+
+    expect($resultado['transcripcion'])->toBe('Tengo plaga en mi maiz')
+        ->and($resultado['error'])->toBeNull();
+});
+
 test('servicio ia mantiene soporte para cultivos vigentes', function () {
     config()->set('ia.gemini.api_key', 'gemini-test-key');
     config()->set('ia.gemini.modelo', 'gemini-test-model');

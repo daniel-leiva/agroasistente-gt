@@ -969,7 +969,7 @@ const textoIndicadorProcesando = computed(() => {
     }
 
     if (ultimoEnvio.value?.tieneAudio && !ultimoEnvio.value?.tieneTexto) {
-        return 'Enviando audio...';
+        return 'Transcribiendo audio...';
     }
 
     if (ultimoEnvio.value?.tieneAudio && ultimoEnvio.value?.tieneTexto) {
@@ -1232,7 +1232,7 @@ const enviarMensaje = () => {
                                 </p>
                             </div>
                             <p class="text-[10px] text-white/80">
-                                Audio adjunto. Aún no será analizado por IA.
+                                Audio adjunto. Si no hubo texto ni imagen, se transcribió para generar la respuesta.
                             </p>
                         </div>
 
@@ -1422,7 +1422,7 @@ const enviarMensaje = () => {
                             </button>
                         </div>
                         <p class="text-[11px] text-gray-500 dark:text-zinc-400">
-                            Audio adjunto. Aún no será analizado por IA.
+                            Si envías solo audio, AgroAsistente lo transcribirá y responderá en texto.
                         </p>
                     </div>
                 </div>

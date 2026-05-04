@@ -101,6 +101,77 @@ Responde SOLO con el JSON, sin texto adicional, sin markdown, sin bloque de codi
 El JSON debe ser valido y parseable directamente.
 TEXT;
 
+    private const string PROMPT_TRANSCRIPCION_AUDIO = <<<'TEXT'
+Transcribe el audio recibido a texto en espanol.
+Devuelve solo la transcripcion literal y clara.
+No respondas la consulta del usuario.
+No agregues explicaciones, etiquetas, markdown ni comentarios.
+Si el audio no contiene voz entendible, responde solo: No pude entender el audio con claridad.
+TEXT;
+
+    /**
+     * @return array{transcripcion: string|null, error: string|null}
+     */
+    public function transcribirAudio(string $audioBase64, string $mimeType, Conversacion $conversacion): array
+    {
+        $apiKey = (string) config('ia.gemini.api_key', '');
+        $modelo = (string) config('ia.gemini.modelo', 'gemini-3.1-flash-lite-preview');
+        $baseUrl = rtrim((string) config('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta'), '/');
+
+        if ($apiKey === '') {
+            return $this->resultadoFallbackTranscripcion('No pude transcribir el audio porque falta configurar la clave de Gemini en el servidor.');
+        }
+
+        try {
+            $response = Http::baseUrl($baseUrl)
+                ->acceptJson()
+                ->asJson()
+                ->connectTimeout(15)
+                ->timeout(30)
+                ->retry(1, 1000)
+                ->withQueryParameters(['key' => $apiKey])
+                ->post("models/{$modelo}:generateContent", [
+                    'contents' => [[
+                        'role' => 'user',
+                        'parts' => [
+                            ['text' => self::PROMPT_TRANSCRIPCION_AUDIO],
+                            [
+                                'inline_data' => [
+                                    'mime_type' => $mimeType,
+                                    'data' => $audioBase64,
+                                ],
+                            ],
+                        ],
+                    ]],
+                ])
+                ->throw();
+        } catch (ConnectionException $exception) {
+            $this->registrarErrorDeConexion($exception, $conversacion, $modelo);
+
+            return $this->resultadoFallbackTranscripcion('No pude transcribir el audio porque el servicio de IA no respondio a tiempo. Intenta de nuevo en breve.');
+        } catch (RequestException $exception) {
+            $this->registrarErrorDelProveedor($exception, $conversacion, $modelo);
+
+            return $this->resultadoFallbackTranscripcion('No pude transcribir el audio porque Gemini devolvio un error. Intenta de nuevo en breve.');
+        }
+
+        $texto = collect($response->json('candidates.0.content.parts', []))
+            ->pluck('text')
+            ->filter(fn (mixed $parte): bool => is_string($parte) && trim($parte) !== '')
+            ->implode("\n");
+
+        $transcripcion = $this->limpiarTranscripcion($texto);
+
+        if ($transcripcion === '') {
+            return $this->resultadoFallbackTranscripcion('No pude transcribir el audio porque Gemini devolvio una transcripcion vacia.');
+        }
+
+        return [
+            'transcripcion' => $transcripcion,
+            'error' => null,
+        ];
+    }
+
     /**
      * @param  array<int, array{mime_type: string, data: string}>  $imagenesBase64
      * @return array{cultivo_detectado: string|null, problema_detectado: string|null, nivel_confianza: int, nivel_gravedad: string|null, accion_sugerida: string|null, requiere_asesor_humano: bool, respuesta_texto: string}
@@ -108,7 +179,7 @@ TEXT;
     public function analizarImagenes(string $mensajeUsuario, Conversacion $conversacion, array $imagenesBase64): array
     {
         $apiKey = (string) config('ia.gemini.api_key', '');
-        $modelo = (string) config('ia.gemini.modelo', 'gemini-2.5-flash');
+        $modelo = (string) config('ia.gemini.modelo', 'gemini-3.1-flash-lite-preview');
         $baseUrl = rtrim((string) config('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta'), '/');
 
         if ($apiKey === '') {
@@ -244,6 +315,17 @@ TEXT;
         ];
     }
 
+    /**
+     * @return array{transcripcion: null, error: string}
+     */
+    protected function resultadoFallbackTranscripcion(string $mensaje): array
+    {
+        return [
+            'transcripcion' => null,
+            'error' => $mensaje,
+        ];
+    }
+
     protected function normalizarCultivoDetectado(?string $cultivoDetectado): ?string
     {
         if ($cultivoDetectado === null) {
@@ -368,7 +450,7 @@ TEXT;
     public function generarRespuesta(string $mensajeUsuario, Conversacion $conversacion): string
     {
         $apiKey = (string) config('ia.gemini.api_key', '');
-        $modelo = (string) config('ia.gemini.modelo', 'gemini-2.5-flash');
+        $modelo = (string) config('ia.gemini.modelo', 'gemini-3.1-flash-lite-preview');
         $baseUrl = rtrim((string) config('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta'), '/');
 
         if ($apiKey === '') {
@@ -503,7 +585,7 @@ TEXT;
 
     protected function mensajeErrorTemporal(): string
     {
-        if (app()->isLocal()) {
+        if (app()->isLocal() || app()->environment('testing')) {
             return 'El servicio de IA no respondio a tiempo o esta temporalmente inestable. Intenta de nuevo en breve.';
         }
 
@@ -512,7 +594,7 @@ TEXT;
 
     protected function mensajeErrorGenerico(): string
     {
-        if (app()->isLocal()) {
+        if (app()->isLocal() || app()->environment('testing')) {
             return 'No pude obtener una respuesta de Gemini en este momento. Intenta de nuevo en breve.';
         }
 
@@ -599,6 +681,24 @@ TEXT;
 
         $texto = implode("\n", $lineas);
         $texto = preg_replace('/\s{2,}/u', ' ', $texto) ?? $texto;
+
+        return trim($texto);
+    }
+
+    protected function limpiarTranscripcion(string $texto): string
+    {
+        $texto = trim($texto);
+
+        if ($texto === '') {
+            return '';
+        }
+
+        $texto = preg_replace('/^```(?:text)?\s*/i', '', $texto) ?? $texto;
+        $texto = preg_replace('/\s*```$/', '', $texto) ?? $texto;
+        $texto = preg_replace('/^\s*transcripci[oó]n\s*:\s*/iu', '', $texto) ?? $texto;
+        $texto = str_replace(["\r\n", "\r"], "\n", $texto);
+        $texto = preg_replace('/[ \t]+/u', ' ', $texto) ?? $texto;
+        $texto = preg_replace("/\n{3,}/u", "\n\n", $texto) ?? $texto;
 
         return trim($texto);
     }
