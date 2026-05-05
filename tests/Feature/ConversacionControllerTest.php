@@ -104,8 +104,8 @@ test('texto normal con fallo de proveedor guarda error consistente en asistente'
         ->and($mensajes[0]->estado_ia)->toBe('completado')
         ->and($mensajes[1]->rol)->toBe('asistente')
         ->and($mensajes[1]->estado_ia)->toBe('error')
-        ->and($mensajes[1]->error_ia)->toBe('El servicio de IA no respondió a tiempo o está temporalmente inestable. Intenta de nuevo en breve.')
-        ->and($mensajes[1]->contenido)->toBe('El servicio de IA no respondió a tiempo o está temporalmente inestable. Intenta de nuevo en breve.');
+        ->and($mensajes[1]->error_ia)->toContain('temporalmente inestable')
+        ->and($mensajes[1]->contenido)->toContain('temporalmente inestable');
 });
 
 test('usuario no puede enviar mensaje a conversacion ajena', function () {

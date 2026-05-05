@@ -25,7 +25,7 @@ test('servicio ia devuelve mensaje claro cuando falta api key', function () {
 
     $respuesta = $servicio->generarRespuesta('Tengo manchas en hojas de frijol', $conversacion);
 
-    expect($respuesta)->toContain('falta configurar la clave de Gemini');
+    expect($respuesta)->toBe('No pude obtener una respuesta del asistente en este momento. Intenta de nuevo en breve.');
 });
 
 test('servicio ia restringe cultivos fuera del catalogo vigente', function () {
@@ -123,7 +123,7 @@ test('transcribirAudio devuelve error de configuracion ssl cuando falla certific
     $resultado = app(ServicioIAGoogle::class)->transcribirAudio(base64_encode('fake-audio-bytes'), 'audio/webm', $conversacion);
 
     expect($resultado['transcripcion'])->toBeNull()
-        ->and($resultado['error'])->toBe('No pude transcribir el audio porque la configuracion SSL del servidor necesita revisarse.');
+        ->and($resultado['error'])->toBe('No pude transcribir el audio en este momento. Intenta de nuevo en breve.');
 
     Log::shouldHaveReceived('warning')
         ->once()
@@ -131,6 +131,126 @@ test('transcribirAudio devuelve error de configuracion ssl cuando falla certific
             return $message === 'Gemini connection error'
                 && $context['conversation_id'] === $conversacion->id
                 && str_contains($context['message_preview'], 'cURL error 60');
+        });
+});
+
+test('transcribirAudio distingue rate limit de proveedor', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-test-model');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Log::spy();
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => Http::response([
+            'error' => [
+                'message' => 'Quota exceeded. Resource exhausted.',
+            ],
+        ], 429),
+    ]);
+
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+
+    $resultado = app(ServicioIAGoogle::class)->transcribirAudio(base64_encode('fake-audio-bytes'), 'audio/webm', $conversacion);
+
+    expect($resultado['transcripcion'])->toBeNull()
+        ->and($resultado['error'])->toBe('Gemini alcanzo su limite temporal de consultas. Intenta de nuevo en un momento.');
+
+    Log::shouldHaveReceived('warning')
+        ->once()
+        ->withArgs(function (string $message, array $context) use ($conversacion): bool {
+            return $message === 'Gemini provider error'
+                && $context['conversation_id'] === $conversacion->id
+                && $context['status_code'] === 429
+                && str_contains($context['provider_error'], 'resource exhausted');
+        });
+});
+
+test('transcribirAudio distingue alta demanda 503 del proveedor', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-test-model');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Log::spy();
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => Http::response([
+            'error' => [
+                'message' => 'This model is currently experiencing high demand. Please try again later.',
+            ],
+        ], 503),
+    ]);
+
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+
+    $resultado = app(ServicioIAGoogle::class)->transcribirAudio(base64_encode('fake-audio-bytes'), 'audio/webm', $conversacion);
+
+    expect($resultado['transcripcion'])->toBeNull()
+        ->and($resultado['error'])->toBe('El servicio de IA no respondió a tiempo o está temporalmente inestable. Intenta de nuevo en breve.');
+
+    Log::shouldHaveReceived('warning')
+        ->once()
+        ->withArgs(function (string $message, array $context) use ($conversacion): bool {
+            return $message === 'Gemini provider error'
+                && $context['conversation_id'] === $conversacion->id
+                && $context['status_code'] === 503
+                && str_contains($context['provider_error'], 'high demand');
+        });
+});
+
+test('servicio ia sanitiza api key en logs de conexion', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-test-model');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Log::spy();
+    Http::preventStrayRequests();
+
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => function () {
+            throw new ConnectionException('cURL error 28 for https://generativelanguage.googleapis.com/v1beta/models/gemini-test-model:generateContent?key=AIzaSyA_REALISTIC_SECRET_1234567890');
+        },
+    ]);
+
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+    app(ServicioIAGoogle::class)->generarRespuesta('Consulta sobre maiz', $conversacion);
+
+    Log::shouldHaveReceived('warning')
+        ->once()
+        ->withArgs(function (string $message, array $context): bool {
+            return $message === 'Gemini connection error'
+                && str_contains($context['message_preview'], '[REDACTED]')
+                && ! str_contains($context['message_preview'], 'AIza');
+        });
+
+});
+
+test('servicio ia sanitiza api key en logs de proveedor', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-test-model');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Log::spy();
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => Http::response([
+            'error' => [
+                'message' => 'Request failed at https://generativelanguage.googleapis.com/v1beta/models/gemini-test-model:generateContent?key=AIzaSyANOTHER_REAL_SECRET_1234567890',
+            ],
+        ], 400),
+    ]);
+
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+    app(ServicioIAGoogle::class)->transcribirAudio(base64_encode('fake-audio-bytes'), 'audio/webm', $conversacion);
+
+    Log::shouldHaveReceived('warning')
+        ->once()
+        ->withArgs(function (string $message, array $context): bool {
+            $providerError = strtolower((string) ($context['provider_error'] ?? ''));
+
+            return $message === 'Gemini provider error'
+                && str_contains($providerError, '[redacted]')
+                && ! str_contains($providerError, 'aizasy');
         });
 });
 
@@ -453,7 +573,7 @@ test('servicio ia devuelve mensaje claro cuando la autenticacion de gemini falla
 
     $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Consulta sobre cafe', $conversacion);
 
-    expect($respuesta)->toContain('configuracion de Gemini necesita revisarse');
+    expect($respuesta)->toBe('No pude obtener una respuesta del asistente en este momento. Intenta de nuevo en breve.');
 
     Log::shouldHaveReceived('warning')
         ->once()
@@ -509,7 +629,7 @@ test('servicio ia devuelve mensaje de configuracion ssl cuando falla certificado
 
     $respuesta = app(ServicioIAGoogle::class)->generarRespuesta('Consulta sobre sandia', $conversacion);
 
-    expect($respuesta)->toBe('No puedo responder en este momento porque la configuracion SSL del servidor necesita revisarse.');
+    expect($respuesta)->toBe('El servicio de IA no respondió a tiempo o está temporalmente inestable. Intenta de nuevo en breve.');
 
     Log::shouldHaveReceived('warning')
         ->once()
@@ -555,7 +675,7 @@ test('analizarImagenes sin api key devuelve fallback con requiere_asesor_humano 
     expect($resultado['requiere_asesor_humano'])->toBeTrue()
         ->and($resultado['nivel_confianza'])->toBe(0)
         ->and($resultado['cultivo_detectado'])->toBeNull()
-        ->and($resultado['respuesta_texto'])->toContain('Falta configurar');
+        ->and($resultado['respuesta_texto'])->toContain('No pude analizar la imagen');
 });
 
 test('analizarImagenes parsea correctamente json valido de gemini', function () {
@@ -591,7 +711,7 @@ test('analizarImagenes parsea correctamente json valido de gemini', function () 
         ['mime_type' => 'image/jpeg', 'data' => base64_encode('fake')],
     ]);
 
-    expect($resultado['cultivo_detectado'])->toBe('maiz')
+    expect($resultado['cultivo_detectado'])->toBe('maíz')
         ->and($resultado['problema_detectado'])->toBe('Pudricion de raiz')
         ->and($resultado['nivel_confianza'])->toBe(72)
         ->and($resultado['nivel_gravedad'])->toBe('medio')
@@ -713,4 +833,129 @@ test('analizarImagenes aplica fallback completo cuando detecta cultivo fuera del
         ->and($resultado['accion_sugerida'])->toBeNull()
         ->and($resultado['requiere_asesor_humano'])->toBeTrue()
         ->and($resultado['respuesta_texto'])->toBe('Por el momento solo puedo ayudarte con café, melón, sandía, maíz y frijol.');
+});
+
+test('analizarImagenes con cultivo no identificable no cae en fallback de catalogo y pide mejor evidencia', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-test-model');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => Http::response([
+            'candidates' => [[
+                'content' => [
+                    'parts' => [[
+                        'text' => json_encode([
+                            'cultivo_detectado' => null,
+                            'problema_detectado' => null,
+                            'nivel_confianza' => 0,
+                            'nivel_gravedad' => null,
+                            'accion_sugerida' => null,
+                            'requiere_asesor_humano' => false,
+                            'respuesta_texto' => 'No se distingue bien el cultivo.',
+                        ]),
+                    ]],
+                ],
+            ]],
+        ]),
+    ]);
+
+    $servicio = app(ServicioIAGoogle::class);
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+
+    $resultado = $servicio->analizarImagenes('revisa', $conversacion, [
+        ['mime_type' => 'image/jpeg', 'data' => base64_encode('fake')],
+    ]);
+
+    expect($resultado['respuesta_texto'])->not->toBe('Por el momento solo puedo ayudarte con café, melón, sandía, maíz y frijol.')
+        ->and($resultado['respuesta_texto'])->toContain('No pude confirmar el cultivo')
+        ->and($resultado['accion_sugerida'])->toContain('foto mas cercana')
+        ->and($resultado['cultivo_detectado'])->toBeNull()
+        ->and($resultado['problema_detectado'])->toBeNull()
+        ->and($resultado['nivel_gravedad'])->toBeNull()
+        ->and($resultado['nivel_confianza'])->toBe(0);
+});
+
+test('analizarImagenes trata "no identificable" como evidencia insuficiente y no como cultivo fuera de catalogo', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-test-model');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => Http::response([
+            'candidates' => [[
+                'content' => [
+                    'parts' => [[
+                        'text' => json_encode([
+                            'cultivo_detectado' => 'No identificable',
+                            'problema_detectado' => 'Tizon',
+                            'nivel_confianza' => 61,
+                            'nivel_gravedad' => 'medio',
+                            'accion_sugerida' => 'Aplicar control.',
+                            'requiere_asesor_humano' => false,
+                            'respuesta_texto' => 'No se puede identificar el cultivo en la imagen.',
+                        ]),
+                    ]],
+                ],
+            ]],
+        ]),
+    ]);
+
+    $servicio = app(ServicioIAGoogle::class);
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+
+    $resultado = $servicio->analizarImagenes('revisa', $conversacion, [
+        ['mime_type' => 'image/jpeg', 'data' => base64_encode('fake')],
+    ]);
+
+    expect($resultado['respuesta_texto'])->toContain('No pude confirmar el cultivo')
+        ->and($resultado['respuesta_texto'])->not->toContain('solo puedo ayudarte con')
+        ->and($resultado['cultivo_detectado'])->toBeNull()
+        ->and($resultado['problema_detectado'])->toBeNull()
+        ->and($resultado['nivel_gravedad'])->toBeNull()
+        ->and($resultado['nivel_confianza'])->toBe(0);
+});
+
+test('analizarImagenes suaviza lenguaje absoluto y evita dosis o marca en recomendaciones quimicas', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.modelo', 'gemini-test-model');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => Http::response([
+            'candidates' => [[
+                'content' => [
+                    'parts' => [[
+                        'text' => json_encode([
+                            'cultivo_detectado' => 'Maiz',
+                            'problema_detectado' => 'Roya',
+                            'nivel_confianza' => 73,
+                            'nivel_gravedad' => 'medio',
+                            'accion_sugerida' => 'Aplica fungicida marca MaxPower a 2 ml/L cada 7 dias.',
+                            'requiere_asesor_humano' => false,
+                            'respuesta_texto' => 'Se observa claramente roya. Definitivamente aplica fungicida.',
+                        ]),
+                    ]],
+                ],
+            ]],
+        ]),
+    ]);
+
+    $servicio = app(ServicioIAGoogle::class);
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+
+    $resultado = $servicio->analizarImagenes('revisa', $conversacion, [
+        ['mime_type' => 'image/jpeg', 'data' => base64_encode('fake')],
+    ]);
+
+    expect($resultado['respuesta_texto'])->not->toContain('se observa claramente')
+        ->and($resultado['respuesta_texto'])->not->toContain('Definitivamente')
+        ->and($resultado['respuesta_texto'])->toContain('la imagen sugiere')
+        ->and($resultado['accion_sugerida'])->not->toContain('2 ml/L')
+        ->and($resultado['accion_sugerida'])->not->toContain('cada 7 dias')
+        ->and($resultado['accion_sugerida'])->not->toContain('marca MaxPower')
+        ->and($resultado['accion_sugerida'])->toContain('producto autorizado');
 });

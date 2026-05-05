@@ -157,6 +157,130 @@ test('mensaje solo con texto no llama a analizarImagenes', function () {
     expect($conversacion->mensajes()->count())->toBe(2);
 });
 
+test('imagen-only con fallo tecnico de ia se guarda como error y no completado', function () {
+    Storage::fake('private');
+
+    $servicioMock = Mockery::mock(ServicioIA::class);
+    $servicioMock->shouldReceive('analizarImagenes')->once()->andReturn([
+        'cultivo_detectado' => null,
+        'problema_detectado' => null,
+        'nivel_confianza' => 0,
+        'nivel_gravedad' => null,
+        'accion_sugerida' => null,
+        'requiere_asesor_humano' => true,
+        'respuesta_texto' => 'El servicio de IA devolvio un error al analizar la imagen.',
+    ]);
+    $this->app->instance(ServicioIA::class, $servicioMock);
+
+    $user = User::factory()->create();
+    $conversacion = Conversacion::factory()->create(['user_id' => $user->id]);
+    $token = 'test-token';
+    $imagen = UploadedFile::fake()->image('planta.jpg', 200, 200);
+
+    $this->withSession(['_token' => $token])
+        ->actingAs($user)
+        ->post("/conversaciones/{$conversacion->id}/mensajes", [
+            '_token' => $token,
+            'contenido' => 'Revisa esta imagen',
+            'imagenes' => [$imagen],
+        ])
+        ->assertRedirect();
+
+    $mensajes = $conversacion->mensajes()->oldest()->get();
+
+    expect($mensajes)->toHaveCount(2)
+        ->and($mensajes[0]->rol)->toBe('usuario')
+        ->and($mensajes[0]->estado_ia)->toBe('error')
+        ->and($mensajes[0]->error_ia)->toContain('devolvio un error')
+        ->and($mensajes[0]->procesado_ia_en)->not->toBeNull()
+        ->and($mensajes[1]->rol)->toBe('asistente')
+        ->and($mensajes[1]->estado_ia)->toBe('error')
+        ->and($mensajes[1]->error_ia)->toContain('devolvio un error')
+        ->and($mensajes[1]->contenido)->toContain('devolvio un error')
+        ->and($mensajes[1]->procesado_ia_en)->not->toBeNull();
+});
+
+test('imagen-only fuera de catalogo guarda fallback sin diagnostico tecnico estructurado', function () {
+    Storage::fake('private');
+
+    $servicioMock = Mockery::mock(ServicioIA::class);
+    $servicioMock->shouldReceive('analizarImagenes')->once()->andReturn([
+        'cultivo_detectado' => null,
+        'problema_detectado' => null,
+        'nivel_confianza' => 0,
+        'nivel_gravedad' => null,
+        'accion_sugerida' => null,
+        'requiere_asesor_humano' => true,
+        'respuesta_texto' => 'Por el momento solo puedo ayudarte con café, melón, sandía, maíz y frijol.',
+    ]);
+    $this->app->instance(ServicioIA::class, $servicioMock);
+
+    $user = User::factory()->create();
+    $conversacion = Conversacion::factory()->create(['user_id' => $user->id]);
+    $token = 'test-token';
+    $imagen = UploadedFile::fake()->image('tomate-enfermedad.jpg', 200, 200);
+
+    $this->withSession(['_token' => $token])
+        ->actingAs($user)
+        ->post("/conversaciones/{$conversacion->id}/mensajes", [
+            '_token' => $token,
+            'contenido' => '',
+            'imagenes' => [$imagen],
+        ])
+        ->assertRedirect();
+
+    $mensajeUsuario = $conversacion->mensajes()->where('rol', 'usuario')->firstOrFail();
+    $resultado = $mensajeUsuario->resultadoAnalisis;
+
+    expect($resultado)->not->toBeNull()
+        ->and($resultado->cultivo_detectado)->toBeNull()
+        ->and($resultado->problema_detectado)->toBeNull()
+        ->and($resultado->nivel_confianza)->toBe(0)
+        ->and($resultado->nivel_gravedad)->toBeNull()
+        ->and($resultado->accion_sugerida)->toBeNull();
+});
+
+test('imagen-only no identificable guarda resultado sin tarjeta tecnica y pide mejor evidencia', function () {
+    Storage::fake('private');
+
+    $servicioMock = Mockery::mock(ServicioIA::class);
+    $servicioMock->shouldReceive('analizarImagenes')->once()->andReturn([
+        'cultivo_detectado' => null,
+        'problema_detectado' => null,
+        'nivel_confianza' => 0,
+        'nivel_gravedad' => null,
+        'accion_sugerida' => 'Toma una foto mas cercana y con buena luz, y revisa el avance del dano hoy.',
+        'requiere_asesor_humano' => true,
+        'respuesta_texto' => 'No pude confirmar el cultivo en la imagen. Por favor toma una foto mas cercana y con buena luz del area afectada, o indicale si es cafe, melon, sandia, maiz o frijol para orientarte mejor.',
+    ]);
+    $this->app->instance(ServicioIA::class, $servicioMock);
+
+    $user = User::factory()->create();
+    $conversacion = Conversacion::factory()->create(['user_id' => $user->id]);
+    $token = 'test-token';
+    $imagen = UploadedFile::fake()->image('cultivo-no-identificable.jpg', 200, 200);
+
+    $this->withSession(['_token' => $token])
+        ->actingAs($user)
+        ->post("/conversaciones/{$conversacion->id}/mensajes", [
+            '_token' => $token,
+            'contenido' => '',
+            'imagenes' => [$imagen],
+        ])
+        ->assertRedirect();
+
+    $mensajeUsuario = $conversacion->mensajes()->where('rol', 'usuario')->firstOrFail();
+    $resultado = $mensajeUsuario->resultadoAnalisis;
+    $mensajeAsistente = $conversacion->mensajes()->where('rol', 'asistente')->firstOrFail();
+
+    expect($resultado)->not->toBeNull()
+        ->and($resultado->cultivo_detectado)->toBeNull()
+        ->and($resultado->problema_detectado)->toBeNull()
+        ->and($resultado->nivel_confianza)->toBe(0)
+        ->and($resultado->nivel_gravedad)->toBeNull()
+        ->and($mensajeAsistente->contenido)->toContain('No pude confirmar el cultivo');
+});
+
 test('acceder a imagen de otra persona devuelve 403', function () {
     Storage::fake('private');
 

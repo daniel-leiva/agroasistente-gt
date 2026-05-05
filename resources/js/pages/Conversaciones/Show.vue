@@ -1029,27 +1029,27 @@ const textoEstadoIA = (mensaje: Mensaje, indiceMensaje: number): string | null =
 
     if (mensaje.rol === 'usuario') {
         if (esMensajeConAudio(mensaje) && esMensajeConImagen(mensaje)) {
-            return 'Analizando imagen y audio…';
+            return 'Analizando imagen y audio...';
         }
 
         if (esMensajeConAudio(mensaje)) {
-            return 'Transcribiendo audio…';
+            return 'Transcribiendo audio...';
         }
 
-        return 'Preparando respuesta…';
+        return 'Preparando respuesta...';
     }
 
     const contexto = contextoProcesamientoAsistente(indiceMensaje);
 
     if (contexto === 'imagen_audio') {
-        return 'Analizando imagen y audio…';
+        return 'Analizando imagen y audio...';
     }
 
     if (contexto === 'audio') {
-        return 'Transcribiendo audio…';
+        return 'Transcribiendo audio...';
     }
 
-    return 'Preparando respuesta…';
+    return 'Preparando respuesta...';
 };
 
 const textoYaIncluyeContextoCultivo = (texto: string, etiquetaCultivo: string): boolean => {
@@ -1097,6 +1097,10 @@ const textoIndicadorProcesando = computed(() => {
         return '';
     }
 
+    if (ultimoEnvio.value?.tieneImagenes && ultimoEnvio.value?.tieneAudio) {
+        return 'Analizando imagen y audio...';
+    }
+
     if (ultimoEnvio.value?.tieneImagenes && ultimoEnvio.value?.tieneTexto) {
         return 'Analizando imagen y consulta...';
     }
@@ -1110,7 +1114,7 @@ const textoIndicadorProcesando = computed(() => {
     }
 
     if (ultimoEnvio.value?.tieneAudio && ultimoEnvio.value?.tieneTexto) {
-        return 'Enviando audio y consulta...';
+        return 'Enviando consulta con audio adjunto...';
     }
 
     return 'Analizando tu consulta...';
@@ -1578,7 +1582,7 @@ const enviarMensaje = () => {
                             </button>
                         </div>
                         <p class="text-[11px] text-gray-500 dark:text-zinc-400">
-                            Si envías solo audio, AgroAsistente lo transcribirá y responderá en texto.
+                            Si envías solo audio, AgroAsistente lo transcribirá. Si también escribes texto, ese texto será tu consulta principal y el audio quedará adjunto.
                         </p>
                     </div>
                 </div>
@@ -1690,7 +1694,7 @@ const enviarMensaje = () => {
                     {{ mensajeErrorEnvio }}
                 </p>
                 <p class="mt-2 text-center text-[10px] text-gray-400 dark:text-zinc-500">
-                    AgroAsistente GT puede cometer errores. Verifica informacion importante antes de aplicar una accion.
+                    AgroAsistente GT puede cometer errores. Verifica información importante antes de aplicar una acción.
                 </p>
             </div>
         </div>

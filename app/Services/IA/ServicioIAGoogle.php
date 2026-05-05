@@ -9,6 +9,7 @@ use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Throwable;
 
 class ServicioIAGoogle implements ServicioIA
@@ -71,6 +72,20 @@ TEXT;
     ];
 
     /**
+     * @var array<string, string>
+     */
+    private const array CULTIVOS_SOPORTADOS_VISIBLES = [
+        'cafe' => 'café',
+        'melon' => 'melón',
+        'sandia' => 'sandía',
+        'maiz' => 'maíz',
+        'frijol' => 'frijol',
+        'maiz blanco' => 'maíz blanco',
+        'maiz amarillo' => 'maíz amarillo',
+        'frijol negro' => 'frijol negro',
+    ];
+
+    /**
      * @var array<int, string>
      */
     private const array CULTIVOS_NO_SOPORTADOS_CONOCIDOS = [
@@ -103,6 +118,11 @@ respuesta_texto: respuesta en texto plano, breve, practica y en espanol, lista p
 Usa como referencia principal estos cultivos del prototipo: cafe, melon, sandia, maiz y frijol.
 Si identificas variante, usa en cultivo_detectado: "maiz blanco", "maiz amarillo" o "frijol negro".
 Si no hay evidencia clara de esos cultivos, devuelve cultivo_detectado en null.
+Cuando el analisis dependa de imagen o audio, evita frases absolutas como: "se observa claramente", "definitivamente", "es seguro que".
+Prefiere lenguaje prudente y util: "la imagen sugiere", "parece compatible con", "podria tratarse de".
+No inventes dosis, marcas comerciales ni calendarios especificos de aplicacion.
+Si mencionas fungicidas, insecticidas u otros productos, da orientacion general util y segura: usar producto autorizado para cultivo y problema, seguir etiqueta oficial y priorizar acciones culturales seguras.
+No respondas solo "consulta con un tecnico". Primero da al menos una accion inmediata segura y luego indica cuando si conviene asesor humano.
 
 Responde SOLO con el JSON, sin texto adicional, sin markdown, sin bloque de codigo.
 El JSON debe ser valido y parseable directamente.
@@ -116,6 +136,8 @@ No agregues explicaciones, etiquetas, markdown ni comentarios.
 Si el audio no contiene voz entendible, responde solo: No pude entender el audio con claridad.
 TEXT;
 
+    private const string MENSAJE_IMAGEN_NO_DETECTABLE = 'No pude confirmar el cultivo en la imagen. Por favor toma una foto mas cercana y con buena luz del area afectada, o indicale si es cafe, melon, sandia, maiz o frijol para orientarte mejor.';
+
     /**
      * @return array{transcripcion: string|null, error: string|null}
      */
@@ -126,7 +148,7 @@ TEXT;
         $baseUrl = rtrim((string) config('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta'), '/');
 
         if ($apiKey === '') {
-            return $this->resultadoFallbackTranscripcion('No pude transcribir el audio porque falta configurar la clave de Gemini en el servidor.');
+            return $this->resultadoFallbackTranscripcion('No pude transcribir el audio en este momento. Intenta de nuevo en breve.');
         }
 
         try {
@@ -158,7 +180,7 @@ TEXT;
         } catch (RequestException $exception) {
             $this->registrarErrorDelProveedor($exception, $conversacion, $modelo);
 
-            return $this->resultadoFallbackTranscripcion('No pude transcribir el audio porque Gemini devolvió un error. Intenta de nuevo en breve.');
+            return $this->resultadoFallbackTranscripcion($this->mensajeParaErrorDelProveedorTranscripcion($exception));
         } catch (Throwable $exception) {
             Log::warning('Gemini transcription unexpected error', [
                 'exception_class' => $exception::class,
@@ -166,8 +188,6 @@ TEXT;
                 'model' => $modelo,
                 'message_preview' => $this->resumirTexto($exception->getMessage()),
             ]);
-
-            report($exception);
 
             return $this->resultadoFallbackTranscripcion('No pude transcribir el audio porque ocurrió un error inesperado. Intenta de nuevo en breve.');
         }
@@ -200,7 +220,7 @@ TEXT;
         $baseUrl = rtrim((string) config('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta'), '/');
 
         if ($apiKey === '') {
-            return $this->resultadoFallbackImagen('Falta configurar la clave de Gemini en el servidor.');
+            return $this->resultadoFallbackImagen('No pude analizar la imagen en este momento. Intenta de nuevo en breve.');
         }
 
         $partes = [];
@@ -288,19 +308,28 @@ TEXT;
         $cultivoDetectado = $this->normalizarCultivoDetectado($cultivoOriginal);
 
         $respuestaTexto = isset($datos['respuesta_texto']) && $datos['respuesta_texto'] !== ''
-            ? $this->limpiarRespuesta((string) $datos['respuesta_texto'])
+            ? $this->normalizarTextoVisual((string) $datos['respuesta_texto'])
             : 'No pude generar una respuesta del análisis visual en este momento.';
 
         if ($this->debeAplicarFallbackTotalPorCatalogo($cultivoDetectado, $cultivoOriginal, $respuestaTexto)) {
             return $this->resultadoFallbackImagen($this->mensajeCultivoNoSoportado());
         }
 
+        $problemaDetectado = isset($datos['problema_detectado']) && $datos['problema_detectado'] !== '' ? (string) $datos['problema_detectado'] : null;
+        $accionSugerida = isset($datos['accion_sugerida']) && $datos['accion_sugerida'] !== ''
+            ? $this->normalizarTextoVisual((string) $datos['accion_sugerida'])
+            : null;
+
+        if ($cultivoDetectado === null) {
+            return $this->resultadoCultivoNoIdentificable();
+        }
+
         return [
             'cultivo_detectado' => $cultivoDetectado,
-            'problema_detectado' => isset($datos['problema_detectado']) && $datos['problema_detectado'] !== '' ? (string) $datos['problema_detectado'] : null,
+            'problema_detectado' => $problemaDetectado,
             'nivel_confianza' => max(0, min(100, $confianza)),
             'nivel_gravedad' => $gravedad,
-            'accion_sugerida' => isset($datos['accion_sugerida']) && $datos['accion_sugerida'] !== '' ? (string) $datos['accion_sugerida'] : null,
+            'accion_sugerida' => $accionSugerida,
             'requiere_asesor_humano' => $requiereAsesor,
             'respuesta_texto' => $respuestaTexto,
         ];
@@ -311,8 +340,18 @@ TEXT;
         ?string $cultivoOriginal,
         string $respuestaTexto
     ): bool {
-        return $cultivoDetectado === null
-            || $this->textoMencionaCultivoNoSoportado((string) $cultivoOriginal)
+        if ($cultivoDetectado !== null) {
+            return false;
+        }
+
+        if (
+            $this->textoRepresentaCultivoNoIdentificable((string) $cultivoOriginal)
+            || $this->textoRepresentaCultivoNoIdentificable($respuestaTexto)
+        ) {
+            return false;
+        }
+
+        return $this->textoMencionaCultivoNoSoportado((string) $cultivoOriginal)
             || $this->textoMencionaCultivoNoSoportado($respuestaTexto);
     }
 
@@ -329,6 +368,22 @@ TEXT;
             'accion_sugerida' => null,
             'requiere_asesor_humano' => true,
             'respuesta_texto' => $mensaje,
+        ];
+    }
+
+    /**
+     * @return array{cultivo_detectado: null, problema_detectado: null, nivel_confianza: int, nivel_gravedad: null, accion_sugerida: string, requiere_asesor_humano: bool, respuesta_texto: string}
+     */
+    protected function resultadoCultivoNoIdentificable(): array
+    {
+        return [
+            'cultivo_detectado' => null,
+            'problema_detectado' => null,
+            'nivel_confianza' => 0,
+            'nivel_gravedad' => null,
+            'accion_sugerida' => 'Toma una foto mas cercana y con buena luz, y revisa el avance del dano hoy.',
+            'requiere_asesor_humano' => true,
+            'respuesta_texto' => self::MENSAJE_IMAGEN_NO_DETECTABLE,
         ];
     }
 
@@ -355,20 +410,21 @@ TEXT;
         }
 
         $textoNormalizado = $this->normalizarTextoParaComparacion($texto);
-        $catalogoPermitido = [
-            'maiz blanco' => 'maiz blanco',
-            'maiz amarillo' => 'maiz amarillo',
-            'frijol negro' => 'frijol negro',
-            'cafe' => 'cafe',
-            'melon' => 'melon',
-            'sandia' => 'sandia',
-            'maiz' => 'maiz',
-            'frijol' => 'frijol',
+
+        $cultivosSoportadosPorPrioridad = [
+            'maiz blanco',
+            'maiz amarillo',
+            'frijol negro',
+            'cafe',
+            'melon',
+            'sandia',
+            'maiz',
+            'frijol',
         ];
 
-        foreach ($catalogoPermitido as $clave => $cultivoValido) {
-            if (str_contains($textoNormalizado, $clave)) {
-                return $cultivoValido;
+        foreach ($cultivosSoportadosPorPrioridad as $cultivoSoportado) {
+            if (preg_match('/\b'.preg_quote($cultivoSoportado, '/').'\b/u', $textoNormalizado) === 1) {
+                return self::CULTIVOS_SOPORTADOS_VISIBLES[$cultivoSoportado] ?? $cultivoSoportado;
             }
         }
 
@@ -377,20 +433,35 @@ TEXT;
 
     protected function normalizarTextoParaComparacion(string $texto): string
     {
-        $texto = mb_strtolower(trim($texto));
-        $texto = strtr($texto, [
-            'á' => 'a',
-            'é' => 'e',
-            'í' => 'i',
-            'ó' => 'o',
-            'ú' => 'u',
-            'ü' => 'u',
-            'ñ' => 'n',
-        ]);
+        $texto = Str::of($texto)
+            ->trim()
+            ->lower()
+            ->ascii()
+            ->toString();
         $texto = preg_replace('/[^a-z0-9\s]/u', ' ', $texto) ?? $texto;
         $texto = preg_replace('/\s+/u', ' ', $texto) ?? $texto;
 
         return trim($texto);
+    }
+
+    protected function textoRepresentaCultivoNoIdentificable(string $texto): bool
+    {
+        $textoNormalizado = $this->normalizarTextoParaComparacion($texto);
+
+        if ($textoNormalizado === '') {
+            return false;
+        }
+
+        return str_contains($textoNormalizado, 'no se identifica')
+            || str_contains($textoNormalizado, 'no se puede identificar')
+            || str_contains($textoNormalizado, 'no identificable')
+            || str_contains($textoNormalizado, 'no identificado')
+            || str_contains($textoNormalizado, 'no se distingue')
+            || str_contains($textoNormalizado, 'cultivo no claro')
+            || str_contains($textoNormalizado, 'cultivo no visible')
+            || str_contains($textoNormalizado, 'cultivo desconocido')
+            || str_contains($textoNormalizado, 'sin evidencia clara')
+            || str_contains($textoNormalizado, 'sin evidencia suficiente');
     }
 
     protected function textoMencionaCultivoNoSoportado(string $texto): bool
@@ -471,7 +542,7 @@ TEXT;
         $baseUrl = rtrim((string) config('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta'), '/');
 
         if ($apiKey === '') {
-            return 'No puedo responder en este momento porque falta configurar la clave de Gemini en el servidor.';
+            return 'No pude obtener una respuesta del asistente en este momento. Intenta de nuevo en breve.';
         }
 
         if ($this->esConsultaDeCultivoNoSoportado($mensajeUsuario)) {
@@ -511,8 +582,6 @@ TEXT;
                 'model' => $modelo,
                 'message_preview' => $this->resumirTexto($exception->getMessage()),
             ]);
-
-            report($exception);
 
             return $this->mensajeErrorGenerico();
         }
@@ -621,7 +690,7 @@ TEXT;
         $detalle = $this->extraerDetalleDelProveedor($exception->response);
 
         if ($status === 401 || $status === 403 || str_contains($detalle, 'api key')) {
-            return 'No puedo responder en este momento porque la configuracion de Gemini necesita revisarse en el servidor.';
+            return 'No pude obtener una respuesta del asistente en este momento. Intenta de nuevo en breve.';
         }
 
         if ($status === 429 || $this->esRateLimit($detalle)) {
@@ -635,10 +704,34 @@ TEXT;
         return $this->mensajeErrorGenerico();
     }
 
+    protected function mensajeParaErrorDelProveedorTranscripcion(RequestException $exception): string
+    {
+        $status = $exception->response?->status();
+        $detalle = $this->extraerDetalleDelProveedor($exception->response);
+
+        if ($status === 401 || $status === 403 || str_contains($detalle, 'api key')) {
+            return 'No pude transcribir el audio en este momento. Intenta de nuevo en breve.';
+        }
+
+        if ($status === 429 || $this->esRateLimit($detalle)) {
+            return 'Gemini alcanzo su limite temporal de consultas. Intenta de nuevo en un momento.';
+        }
+
+        if ($status === 503 || str_contains($detalle, 'high demand')) {
+            return $this->mensajeErrorTemporal();
+        }
+
+        if ($status !== null && $status >= 500) {
+            return $this->mensajeErrorTemporal();
+        }
+
+        return 'No pude transcribir el audio porque Gemini devolvio un error. Intenta de nuevo en breve.';
+    }
+
     protected function mensajeErrorConexionTranscripcion(ConnectionException $exception): string
     {
         if ($this->esErrorSsl($exception)) {
-            return 'No pude transcribir el audio porque la configuracion SSL del servidor necesita revisarse.';
+            return 'No pude transcribir el audio en este momento. Intenta de nuevo en breve.';
         }
 
         return 'No pude transcribir el audio porque el servicio de IA no respondió a tiempo. Intenta de nuevo en breve.';
@@ -647,7 +740,7 @@ TEXT;
     protected function mensajeErrorDeConexion(ConnectionException $exception): string
     {
         if ($this->esErrorSsl($exception)) {
-            return 'No puedo responder en este momento porque la configuracion SSL del servidor necesita revisarse.';
+            return $this->mensajeErrorTemporal();
         }
 
         return $this->mensajeErrorTemporal();
@@ -696,7 +789,6 @@ TEXT;
             'message_preview' => $this->resumirTexto($exception->getMessage()),
         ]);
 
-        report($exception);
     }
 
     protected function registrarErrorDelProveedor(RequestException $exception, Conversacion $conversacion, string $modelo): void
@@ -712,7 +804,6 @@ TEXT;
             'provider_error' => $this->resumirTexto($detalle),
         ]);
 
-        report($exception);
     }
 
     protected function extraerDetalleDelProveedor(?Response $response): string
@@ -725,14 +816,23 @@ TEXT;
             ?? $response->json('error.status')
             ?? $response->body();
 
-        return mb_strtolower(trim((string) $detalle));
+        return mb_strtolower(trim($this->sanitizarTextoSensitivo((string) $detalle)));
     }
 
     protected function resumirTexto(string $texto, int $limite = 200): string
     {
-        $textoLimpio = preg_replace('/\s+/', ' ', trim($texto)) ?? '';
+        $textoSanitizado = $this->sanitizarTextoSensitivo($texto);
+        $textoLimpio = preg_replace('/\s+/', ' ', trim($textoSanitizado)) ?? '';
 
         return mb_substr($textoLimpio, 0, $limite);
+    }
+
+    protected function sanitizarTextoSensitivo(string $texto): string
+    {
+        $sanitizado = preg_replace('/([?&](?:key|api[_-]?key)=)[^&\s]+/iu', '$1[REDACTED]', $texto) ?? $texto;
+        $sanitizado = preg_replace('/\bAIza[0-9A-Za-z\-_]{20,}\b/u', '[REDACTED]', $sanitizado) ?? $sanitizado;
+
+        return $sanitizado;
     }
 
     protected function limpiarRespuesta(string $texto): string
@@ -753,9 +853,20 @@ TEXT;
         $lineas = collect(explode("\n", $texto))
             ->map(fn (string $linea): string => trim($linea))
             ->filter()
-            ->take(4)
             ->values()
             ->all();
+
+        if (count($lineas) > 4) {
+            $lineasIniciales = array_slice($lineas, 0, 3);
+            $lineasRestantes = array_slice($lineas, 3);
+            $lineaPrioritaria = $this->seleccionarLineaPrioritaria($lineasIniciales, $lineasRestantes);
+
+            if ($lineaPrioritaria === null) {
+                $lineaPrioritaria = $lineas[3] ?? '';
+            }
+
+            $lineas = array_values(array_filter([...$lineasIniciales, $lineaPrioritaria], fn (string $linea): bool => $linea !== ''));
+        }
 
         $texto = implode("\n", $lineas);
         $texto = preg_replace('/\s{2,}/u', ' ', $texto) ?? $texto;
@@ -779,5 +890,104 @@ TEXT;
         $texto = preg_replace("/\n{3,}/u", "\n\n", $texto) ?? $texto;
 
         return trim($texto);
+    }
+
+    protected function normalizarTextoVisual(string $texto): string
+    {
+        $texto = $this->limpiarRespuesta($texto);
+        $texto = $this->suavizarLenguajeAbsolutoVisual($texto);
+        $texto = $this->sanearRecomendacionQuimica($texto);
+
+        return trim($texto);
+    }
+
+    protected function suavizarLenguajeAbsolutoVisual(string $texto): string
+    {
+        $reemplazos = [
+            'se observa claramente' => 'la imagen sugiere',
+            'definitivamente' => 'probablemente',
+            'es seguro que' => 'podria tratarse de',
+        ];
+
+        return str_ireplace(array_keys($reemplazos), array_values($reemplazos), $texto);
+    }
+
+    protected function sanearRecomendacionQuimica(string $texto): string
+    {
+        $normalizado = $this->normalizarTextoParaComparacion($texto);
+        $mencionaQuimicos = str_contains($normalizado, 'fungicida')
+            || str_contains($normalizado, 'insecticida')
+            || str_contains($normalizado, 'herbicida')
+            || str_contains($normalizado, 'plaguicida')
+            || str_contains($normalizado, 'producto');
+
+        if (! $mencionaQuimicos) {
+            return $texto;
+        }
+
+        $texto = preg_replace('/\b\d+(?:[.,]\d+)?\s*(?:ml|cc|l|lt|litro|litros|g|kg)(?:\s*\/\s*(?:l|lt|ha|manzana))?\b/iu', '', $texto) ?? $texto;
+        $texto = preg_replace('/\bcada\s+\d+\s+d[ii]as?\b/iu', 'segun etiqueta', $texto) ?? $texto;
+        $texto = preg_replace('/\bmarca\s+[a-z0-9\-]+/iu', 'producto autorizado', $texto) ?? $texto;
+        $texto = preg_replace('/\s{2,}/u', ' ', trim($texto)) ?? $texto;
+
+        $patronRiesgoso = preg_match('/\b\d+(?:[.,]\d+)?\s*(?:ml|cc|l|lt|litro|litros|g|kg)\b/iu', $texto) === 1
+            || preg_match('/\bcada\s+\d+\s+d[ii]as?\b/iu', $texto) === 1
+            || preg_match('/\bmarca\s+[a-z0-9\-]+\b/iu', $texto) === 1;
+
+        if ($patronRiesgoso) {
+            return 'Usa un producto autorizado para ese cultivo y problema, sigue la etiqueta oficial y prioriza acciones seguras como retirar partes muy afectadas, mejorar ventilacion y evitar exceso de humedad.';
+        }
+
+        if (
+            str_contains($this->normalizarTextoParaComparacion($texto), 'fungicida')
+            || str_contains($this->normalizarTextoParaComparacion($texto), 'insecticida')
+            || str_contains($this->normalizarTextoParaComparacion($texto), 'herbicida')
+        ) {
+            return trim($texto).' Usa solo productos autorizados y sigue la etiqueta oficial.';
+        }
+
+        return $texto;
+    }
+
+    /**
+     * @param  array<int, string>  $lineasIniciales
+     * @param  array<int, string>  $lineasRestantes
+     */
+    protected function seleccionarLineaPrioritaria(array $lineasIniciales, array $lineasRestantes): ?string
+    {
+        foreach ($lineasRestantes as $linea) {
+            if ($this->lineaEsAlertaImportante($linea)) {
+                return $linea;
+            }
+        }
+
+        $yaHayAccion = collect($lineasIniciales)->contains(fn (string $linea): bool => $this->lineaPareceAccionInmediata($linea));
+        if (! $yaHayAccion) {
+            foreach ($lineasRestantes as $linea) {
+                if ($this->lineaPareceAccionInmediata($linea)) {
+                    return $linea;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    protected function lineaEsAlertaImportante(string $linea): bool
+    {
+        $texto = $this->normalizarTextoParaComparacion($linea);
+
+        return str_contains($texto, 'asesor')
+            || str_contains($texto, 'tecnico')
+            || str_contains($texto, 'grave')
+            || str_contains($texto, 'urgente')
+            || str_contains($texto, 'de inmediato')
+            || str_contains($texto, 'riesgo')
+            || str_contains($texto, 'perdida');
+    }
+
+    protected function lineaPareceAccionInmediata(string $linea): bool
+    {
+        return preg_match('/\b(revisa|retira|mejora|evita|aisla|a[ii]sla|aplica|monitorea|observa|ventila|reduce)\b/iu', $linea) === 1;
     }
 }

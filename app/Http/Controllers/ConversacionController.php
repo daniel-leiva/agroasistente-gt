@@ -119,8 +119,8 @@ class ConversacionController extends Controller
                         $contenidoMensaje = 'Audio adjunto.';
                     }
                 } elseif ($tieneImagenYAudio) {
-                    // Si tiene texto e imagen+audio, el texto ya estÃ¡ en $contenidoMensaje
-                    // pero podemos aÃ±adir una nota interna o simplemente dejarlo asÃ­.
+                    // Si tiene texto e imagen+audio, el texto ya está en $contenidoMensaje
+                    // pero podemos añadir una nota interna o simplemente dejarlo así.
                 }
 
                 $mensajeUsuario = $conversacion->mensajes()->create([
@@ -141,7 +141,7 @@ class ConversacionController extends Controller
                     $mensajeAsistente = $conversacion->mensajes()->create([
                         'user_id' => null,
                         'rol' => 'asistente',
-                        'contenido' => 'Estoy transcribiendo tu audio para analizar la imagen. En un momento tendré la respuesta.',
+                        'contenido' => 'Analizando imagen y audio...',
                         'estado_ia' => 'procesando',
                     ]);
 
@@ -153,6 +153,11 @@ class ConversacionController extends Controller
                 } elseif (! empty($imagenesGuardadas)) {
                     $imagenesBase64 = $this->cargarImagenesBase64($imagenesGuardadas);
                     $resultado = $this->servicioIA->analizarImagenes($contenido, $conversacion, $imagenesBase64);
+                    $respuestaVisual = trim((string) ($resultado['respuesta_texto'] ?? ''));
+                    $analisisImagenConError = $this->resultadoImagenIndicaErrorTecnico($respuestaVisual);
+                    $estadoIA = $analisisImagenConError ? 'error' : 'completado';
+                    $errorIA = $analisisImagenConError ? $respuestaVisual : null;
+                    $timestamp = now();
 
                     ResultadoAnalisisImagen::create([
                         'mensaje_id' => $mensajeUsuario->id,
@@ -162,13 +167,22 @@ class ConversacionController extends Controller
                         'nivel_gravedad' => $resultado['nivel_gravedad'],
                         'accion_sugerida' => $resultado['accion_sugerida'],
                         'requiere_asesor_humano' => $resultado['requiere_asesor_humano'],
-                        'respuesta_texto' => $resultado['respuesta_texto'],
+                        'respuesta_texto' => $respuestaVisual,
+                    ]);
+
+                    $mensajeUsuario->update([
+                        'estado_ia' => $estadoIA,
+                        'error_ia' => $errorIA,
+                        'procesado_ia_en' => $timestamp,
                     ]);
 
                     $conversacion->mensajes()->create([
                         'user_id' => null,
                         'rol' => 'asistente',
-                        'contenido' => $resultado['respuesta_texto'],
+                        'contenido' => $respuestaVisual,
+                        'estado_ia' => $estadoIA,
+                        'error_ia' => $errorIA,
+                        'procesado_ia_en' => $timestamp,
                     ]);
                 } elseif ($esMensajeSoloAudio && $audioGuardado instanceof AudioMensaje) {
                     $mensajeAsistente = $conversacion->mensajes()->create([
@@ -401,6 +415,22 @@ class ConversacionController extends Controller
             || str_contains($respuestaNormalizada, 'límite temporal de consultas');
     }
 
+    private function resultadoImagenIndicaErrorTecnico(string $respuestaVisual): bool
+    {
+        $respuestaNormalizada = $this->normalizarTexto($respuestaVisual);
+
+        if ($respuestaNormalizada === '') {
+            return true;
+        }
+
+        return str_contains($respuestaNormalizada, 'no pude analizar la imagen en este momento')
+            || str_contains($respuestaNormalizada, 'no se pudo conectar al servicio de ia')
+            || str_contains($respuestaNormalizada, 'devolvio un error al analizar la imagen')
+            || str_contains($respuestaNormalizada, 'devolvi� un error al analizar la imagen')
+            || str_contains($respuestaNormalizada, 'no se pudo interpretar la respuesta del anal')
+            || str_contains($respuestaNormalizada, 'no pude generar una respuesta del anal');
+    }
+
     private function normalizarMensajeErrorDeGeneracion(string $respuesta): string
     {
         $respuesta = trim($respuesta);
@@ -425,7 +455,7 @@ class ConversacionController extends Controller
     private function contenidoEsContextoGuiadoSoloImagen(string $contenido): bool
     {
         return (bool) preg_match(
-            '/^Cultivo seleccionado:\s*.+?\.\s*El usuario adjunt[oÃ³]\s+(?:una imagen|\d+\s+im[aÃ¡]genes|varias\s+im[aÃ¡]genes)\s+para an[aÃ¡]lisis\.\s*$/iu',
+            '/^Cultivo seleccionado:\s*.+?\.\s*El usuario adjunt[oó]\s+(?:una imagen|\d+\s+im[aá]genes|varias\s+im[aá]genes)\s+para an[aá]lisis\.\s*$/iu',
             trim($contenido)
         );
     }

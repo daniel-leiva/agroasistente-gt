@@ -519,7 +519,7 @@ test('audio con imagen sin texto guarda adjuntos y despacha job de analisis', fu
         ->and($mensajeUsuario->audios()->count())->toBe(1)
         ->and($mensajeUsuario->imagenes()->count())->toBe(1)
         ->and($mensajeUsuario->resultadoAnalisis)->toBeNull()
-        ->and($mensajes[1]->contenido)->toContain('Estoy transcribiendo tu audio')
+        ->and($mensajes[1]->contenido)->toBe('Analizando imagen y audio...')
         ->and($mensajes[1]->estado_ia)->toBe('procesando');
 
     Queue::assertPushed(ProcesarImagenAudioMensajeConIA::class, function (ProcesarImagenAudioMensajeConIA $job) use ($mensajes): bool {
@@ -620,7 +620,7 @@ test('job de imagen con audio usa transcripcion como contexto del analisis visua
     $mensajeAsistente = $conversacion->mensajes()->create([
         'user_id' => null,
         'rol' => 'asistente',
-        'contenido' => 'Estoy transcribiendo tu audio para analizar la imagen. En un momento tendré la respuesta.',
+        'contenido' => 'Analizando imagen y audio...',
         'estado_ia' => 'procesando',
     ]);
     Storage::disk('private')->put('audios_chat/contexto.webm', 'fake-audio-bytes');
@@ -695,7 +695,7 @@ test('job de imagen con audio queda en error si falla transcripcion y no analiza
     $mensajeAsistente = $conversacion->mensajes()->create([
         'user_id' => null,
         'rol' => 'asistente',
-        'contenido' => 'Estoy transcribiendo tu audio para analizar la imagen. En un momento tendré la respuesta.',
+        'contenido' => 'Analizando imagen y audio...',
         'estado_ia' => 'procesando',
     ]);
     Storage::disk('private')->put('audios_chat/contexto.webm', 'fake-audio-bytes');
@@ -719,7 +719,7 @@ test('job de imagen con audio queda en error si falla transcripcion y no analiza
         ->once()
         ->andReturn([
             'transcripcion' => null,
-            'error' => 'No pude transcribir el audio porque la configuracion SSL del servidor necesita revisarse.',
+            'error' => 'No pude transcribir el audio en este momento. Intenta de nuevo en breve.',
         ]);
     $servicioMock->shouldNotReceive('analizarImagenes');
     $servicioMock->shouldNotReceive('generarRespuesta');
@@ -730,7 +730,7 @@ test('job de imagen con audio queda en error si falla transcripcion y no analiza
 
     expect($mensajes[0]->contenido)->toBe('Imagen y audio adjuntos.')
         ->and($mensajes[0]->estado_ia)->toBe('error')
-        ->and($mensajes[0]->error_ia)->toContain('configuracion SSL')
+        ->and($mensajes[0]->error_ia)->toContain('No pude transcribir el audio en este momento')
         ->and($mensajes[0]->resultadoAnalisis)->toBeNull()
         ->and($mensajes[1]->contenido)->toContain('No pude transcribir el audio')
         ->and($mensajes[1]->estado_ia)->toBe('error');
@@ -750,7 +750,7 @@ test('job de imagen con audio conserva transcripcion si falla analisis visual', 
     $mensajeAsistente = $conversacion->mensajes()->create([
         'user_id' => null,
         'rol' => 'asistente',
-        'contenido' => 'Estoy transcribiendo tu audio para analizar la imagen. En un momento tendré la respuesta.',
+        'contenido' => 'Analizando imagen y audio...',
         'estado_ia' => 'procesando',
     ]);
     Storage::disk('private')->put('audios_chat/contexto.webm', 'fake-audio-bytes');
