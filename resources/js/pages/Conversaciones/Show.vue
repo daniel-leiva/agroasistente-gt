@@ -1,10 +1,11 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { Head, Link, setLayoutProps, useForm, usePoll } from '@inertiajs/vue3';
-import { ChevronLeft, Send, User, Bot, Paperclip, X, ImageIcon, AlertTriangle, Mic, Square, Trash2 } from 'lucide-vue-next';
+import { ChevronLeft, Send, User, Bot, Paperclip, X, ImageIcon, AlertTriangle, Mic, Square, Trash2, Volume2 } from 'lucide-vue-next';
 import { computed, watch, watchEffect, ref, onMounted, onBeforeUnmount } from 'vue';
 import audios from '@/routes/audios';
 import { index, show } from '@/routes/conversaciones';
 import { store as storeMensaje } from '@/routes/conversaciones/mensajes';
+import { store as storeTtsMensaje } from '@/routes/mensajes/tts';
 import imagenes from '@/routes/imagenes';
 
 type ImagenMensaje = {
@@ -209,6 +210,9 @@ const ultimoEnvio = ref<{ tieneTexto: boolean; tieneImagenes: boolean; tieneAudi
 const audioEstado = ref<AudioEstado>('inactivo');
 const mensajeAudio = ref('');
 const mensajeErrorEnvio = ref('');
+const audiosAsistenteGenerados = ref<Record<number, AudioMensaje[]>>({});
+const ttsProcesandoPorMensaje = ref<Record<number, boolean>>({});
+const ttsErrorPorMensaje = ref<Record<number, string>>({});
 const audioTemporal = ref<{ blob: Blob; file: File; url: string; mimeType: string } | null>(null);
 const mediaRecorderRef = ref<MediaRecorder | null>(null);
 const mediaStreamRef = ref<MediaStream | null>(null);
@@ -734,6 +738,7 @@ const eliminarGrabacion = () => {
 
 const urlImagen = (imagenId: number) => imagenes.ver.url({ imagenMensaje: imagenId });
 const urlAudio = (audioId: number) => audios.ver.url({ audioMensaje: audioId });
+const urlTtsMensaje = (mensajeId: number) => storeTtsMensaje.url({ mensaje: mensajeId });
 
 const altImagen = (imagen: ImagenMensaje): string => {
     const nombreOriginal = imagen.nombre_original.trim();
@@ -988,6 +993,30 @@ const textoVisibleMensajeUsuario = (contenido: string): string => {
     return obtenerRenderMensajeUsuario(contenido).textoVisible;
 };
 
+const audiosDelMensaje = (mensaje: Mensaje): AudioMensaje[] => {
+    if (mensaje.rol === 'asistente') {
+        return audiosAsistenteGenerados.value[mensaje.id] ?? mensaje.audios ?? [];
+    }
+
+    return mensaje.audios ?? [];
+};
+
+const mensajeAsistentePuedeGenerarTts = (mensaje: Mensaje): boolean => {
+    if (mensaje.rol !== 'asistente') {
+        return false;
+    }
+
+    return audiosDelMensaje(mensaje).length === 0 && mensaje.estado_ia !== 'procesando' && mensaje.contenido.trim() !== '';
+};
+
+const ttsMensajeProcesando = (mensajeId: number): boolean => {
+    return ttsProcesandoPorMensaje.value[mensajeId] === true;
+};
+
+const ttsErrorMensaje = (mensajeId: number): string => {
+    return ttsErrorPorMensaje.value[mensajeId] ?? '';
+};
+
 const esMensajeConAudio = (mensaje: Mensaje): boolean => {
     return mensaje.rol === 'usuario' && Array.isArray(mensaje.audios) && mensaje.audios.length > 0;
 };
@@ -1140,6 +1169,93 @@ const primerMensajeError = (errors: Record<string, string | string[] | undefined
     }
 
     return null;
+};
+
+const csrfTokenDesdeCookie = (): string | null => {
+    if (typeof document === 'undefined') {
+        return null;
+    }
+
+    const cookie = document.cookie
+        .split('; ')
+        .find((item) => item.startsWith('XSRF-TOKEN='));
+
+    if (!cookie) {
+        return null;
+    }
+
+    const [, value] = cookie.split('=');
+
+    if (!value) {
+        return null;
+    }
+
+    return decodeURIComponent(value);
+};
+
+const generarAudioAsistente = async (mensaje: Mensaje) => {
+    if (!mensajeAsistentePuedeGenerarTts(mensaje) || ttsMensajeProcesando(mensaje.id)) {
+        return;
+    }
+
+    ttsErrorPorMensaje.value = {
+        ...ttsErrorPorMensaje.value,
+        [mensaje.id]: '',
+    };
+
+    ttsProcesandoPorMensaje.value = {
+        ...ttsProcesandoPorMensaje.value,
+        [mensaje.id]: true,
+    };
+
+    try {
+        const headers: HeadersInit = {
+            Accept: 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+        };
+        const csrfToken = csrfTokenDesdeCookie();
+
+        if (csrfToken) {
+            headers['X-XSRF-TOKEN'] = csrfToken;
+        }
+
+        const response = await fetch(urlTtsMensaje(mensaje.id), {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers,
+        });
+
+        const payload = (await response.json().catch(() => null)) as
+            | { ok?: boolean; audio?: AudioMensaje; message?: string }
+            | null;
+
+        if (response.ok && payload?.ok && payload.audio) {
+            audiosAsistenteGenerados.value = {
+                ...audiosAsistenteGenerados.value,
+                [mensaje.id]: [payload.audio],
+            };
+
+            ttsErrorPorMensaje.value = {
+                ...ttsErrorPorMensaje.value,
+                [mensaje.id]: '',
+            };
+        } else {
+            ttsErrorPorMensaje.value = {
+                ...ttsErrorPorMensaje.value,
+                [mensaje.id]: payload?.message?.trim() || 'No pude generar el audio de esta respuesta en este momento.',
+            };
+        }
+    } catch {
+        ttsErrorPorMensaje.value = {
+            ...ttsErrorPorMensaje.value,
+            [mensaje.id]: 'No pude generar el audio de esta respuesta en este momento.',
+        };
+    } finally {
+        ttsProcesandoPorMensaje.value = {
+            ...ttsProcesandoPorMensaje.value,
+            [mensaje.id]: false,
+        };
+    }
 };
 
 const enviarMensaje = () => {
@@ -1353,12 +1469,9 @@ const enviarMensaje = () => {
                             </div>
                         </div>
 
-                        <div
-                            v-if="mensaje.rol === 'usuario' && mensaje.audios && mensaje.audios.length > 0"
-                            class="mb-3 space-y-2"
-                        >
+                        <div v-if="mensaje.rol === 'usuario' && audiosDelMensaje(mensaje).length > 0" class="mb-3 space-y-2">
                             <div
-                                v-for="audio in mensaje.audios"
+                                v-for="audio in audiosDelMensaje(mensaje)"
                                 :key="audio.id"
                                 class="rounded-xl border border-white/30 bg-white/10 p-2"
                             >
@@ -1391,6 +1504,41 @@ const enviarMensaje = () => {
                                 {{ mensaje.contenido }}
                             </template>
                         </template>
+
+                        <div v-if="mensaje.rol === 'asistente' && audiosDelMensaje(mensaje).length > 0" class="mt-3 space-y-2">
+                            <div
+                                v-for="audio in audiosDelMensaje(mensaje)"
+                                :key="audio.id"
+                                class="rounded-xl border border-zinc-200 bg-zinc-50 p-2 dark:border-zinc-700/50 dark:bg-zinc-800/50"
+                            >
+                                <audio
+                                    controls
+                                    preload="metadata"
+                                    :src="urlAudio(audio.id)"
+                                    class="h-10 w-full"
+                                />
+                            </div>
+                        </div>
+
+                        <div v-if="mensaje.rol === 'asistente' && mensajeAsistentePuedeGenerarTts(mensaje)" class="mt-2">
+                            <button
+                                type="button"
+                                :disabled="ttsMensajeProcesando(mensaje.id)"
+                                @click="generarAudioAsistente(mensaje)"
+                                class="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-[11px] font-medium text-zinc-600 shadow-sm transition-colors hover:bg-zinc-50 dark:border-zinc-700/60 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700/80 disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                                <span v-if="ttsMensajeProcesando(mensaje.id)" class="h-3 w-3 animate-spin rounded-full border border-current border-t-transparent" />
+                                <Volume2 v-else class="h-3.5 w-3.5" />
+                                <span>{{ ttsMensajeProcesando(mensaje.id) ? 'Generando audio...' : 'Escuchar respuesta' }}</span>
+                            </button>
+
+                            <p
+                                v-if="ttsErrorMensaje(mensaje.id)"
+                                class="mt-1.5 text-[11px] text-red-500 dark:text-red-400"
+                            >
+                                {{ ttsErrorMensaje(mensaje.id) }}
+                            </p>
+                        </div>
 
                         <div
                             v-if="mensaje.rol === 'asistente' && textoEstadoIA(mensaje, indiceMensaje)"

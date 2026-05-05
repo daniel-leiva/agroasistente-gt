@@ -9,7 +9,9 @@ use App\Jobs\ProcesarImagenAudioMensajeConIA;
 use App\Models\AudioMensaje;
 use App\Models\Conversacion;
 use App\Models\ImagenMensaje;
+use App\Models\Mensaje;
 use App\Models\ResultadoAnalisisImagen;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -257,6 +259,90 @@ class ConversacionController extends Controller
         return back();
     }
 
+    public function generarAudioAsistente(Request $request, Mensaje $mensaje): JsonResponse
+    {
+        if ((int) $mensaje->conversacion->user_id !== (int) $request->user()->id) {
+            abort(403);
+        }
+
+        if ($mensaje->rol !== 'asistente') {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Solo se puede generar audio para respuestas del asistente.',
+            ], 422);
+        }
+
+        if ($mensaje->estado_ia === 'procesando') {
+            return response()->json([
+                'ok' => false,
+                'message' => 'La respuesta aun esta en proceso. Intenta de nuevo en unos segundos.',
+            ], 409);
+        }
+
+        $contenido = trim((string) $mensaje->contenido);
+
+        if ($contenido === '') {
+            return response()->json([
+                'ok' => false,
+                'message' => 'No pude generar audio para una respuesta vacia.',
+            ], 422);
+        }
+
+        $audioExistente = $mensaje->audios()->oldest('id')->first();
+
+        if ($audioExistente instanceof AudioMensaje) {
+            return response()->json([
+                'ok' => true,
+                'audio' => $this->payloadAudioMensaje($audioExistente),
+            ]);
+        }
+
+        $resultado = $this->servicioIA->sintetizarAudioRespuesta($contenido, $mensaje->conversacion);
+        $audioWav = $resultado['audio_wav'] ?? null;
+
+        if (! is_string($audioWav) || $audioWav === '') {
+            return response()->json([
+                'ok' => false,
+                'message' => trim((string) ($resultado['error'] ?? 'No pude generar el audio de esta respuesta en este momento.')),
+            ], 502);
+        }
+
+        $extension = trim((string) ($resultado['extension'] ?? 'wav'));
+
+        if ($extension === '') {
+            $extension = 'wav';
+        }
+
+        $mimeType = trim((string) ($resultado['mime_type'] ?? 'audio/wav'));
+
+        if ($mimeType === '') {
+            $mimeType = 'audio/wav';
+        }
+
+        $ruta = 'audios_chat/tts/'.now()->format('Y/m').'/mensaje_'.$mensaje->id.'_'.str_replace('.', '', uniqid('', true)).'.'.$extension;
+        $guardado = Storage::disk('private')->put($ruta, $audioWav);
+
+        if (! $guardado) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'No pude guardar el audio generado. Intenta de nuevo.',
+            ], 500);
+        }
+
+        $audioCreado = $mensaje->audios()->create([
+            'ruta_almacenamiento' => $ruta,
+            'nombre_original' => 'respuesta-asistente-'.$mensaje->id.'.'.$extension,
+            'tipo_mime' => $mimeType,
+            'tamano_bytes' => strlen($audioWav),
+            'duracion_segundos' => null,
+        ]);
+
+        return response()->json([
+            'ok' => true,
+            'audio' => $this->payloadAudioMensaje($audioCreado),
+        ]);
+    }
+
     public function verImagen(Request $request, ImagenMensaje $imagenMensaje): StreamedResponse
     {
         $mensaje = $imagenMensaje->mensaje;
@@ -293,6 +379,18 @@ class ConversacionController extends Controller
             $audioMensaje->nombre_original,
             ['Content-Type' => $audioMensaje->tipo_mime]
         );
+    }
+
+    /**
+     * @return array{id: int, nombre_original: string, tipo_mime: string}
+     */
+    private function payloadAudioMensaje(AudioMensaje $audioMensaje): array
+    {
+        return [
+            'id' => (int) $audioMensaje->id,
+            'nombre_original' => (string) $audioMensaje->nombre_original,
+            'tipo_mime' => (string) $audioMensaje->tipo_mime,
+        ];
     }
 
     /**

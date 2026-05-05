@@ -14,6 +14,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('conversaciones', [ConversacionController::class, 'store'])->name('conversaciones.store');
     Route::get('conversaciones/{conversacion}', [ConversacionController::class, 'show'])->name('conversaciones.show');
     Route::post('conversaciones/{conversacion}/mensajes', [ConversacionController::class, 'storeMensaje'])->name('conversaciones.mensajes.store');
+    Route::post('mensajes/{mensaje}/tts', [ConversacionController::class, 'generarAudioAsistente'])->name('mensajes.tts.store');
     Route::get('imagenes/{imagenMensaje}', [ConversacionController::class, 'verImagen'])->name('imagenes.ver');
     Route::get('audios/{audioMensaje}', [ConversacionController::class, 'verAudio'])->name('audios.ver');
 });

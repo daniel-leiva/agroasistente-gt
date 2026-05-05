@@ -959,3 +959,98 @@ test('analizarImagenes suaviza lenguaje absoluto y evita dosis o marca en recome
         ->and($resultado['accion_sugerida'])->not->toContain('marca MaxPower')
         ->and($resultado['accion_sugerida'])->toContain('producto autorizado');
 });
+
+test('sintetizarAudioRespuesta usa modelo tts y devuelve wav reproducible', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+    config()->set('ia.gemini.tts.modelo', 'gemini-3.1-flash-tts-preview');
+    config()->set('ia.gemini.tts.voice', 'Kore');
+    config()->set('ia.gemini.tts.timeout', 20);
+    config()->set('ia.gemini.tts.retries', 1);
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => function (Request $request) {
+            expect($request->url())->toContain('/models/gemini-3.1-flash-tts-preview:generateContent');
+            expect($request['generationConfig']['responseModalities'][0])->toBe('AUDIO');
+            expect($request['generationConfig']['speechConfig']['voiceConfig']['prebuiltVoiceConfig']['voiceName'])->toBe('Kore');
+            expect($request['contents'][0]['parts'][0]['text'])->toContain('### TRANSCRIPT');
+            expect($request['contents'][0]['parts'][0]['text'])->toContain('Esta es una respuesta de prueba.');
+
+            return Http::response([
+                'candidates' => [[
+                    'content' => [
+                        'parts' => [[
+                            'inlineData' => [
+                                'mimeType' => 'audio/pcm',
+                                'data' => base64_encode('pcm-audio-bytes'),
+                            ],
+                        ]],
+                    ],
+                ]],
+            ]);
+        },
+    ]);
+
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+    $resultado = app(ServicioIAGoogle::class)->sintetizarAudioRespuesta('Esta es una respuesta de prueba.', $conversacion);
+
+    $audioWav = (string) ($resultado['audio_wav'] ?? '');
+
+    expect($resultado['error'])->toBeNull()
+        ->and($resultado['mime_type'])->toBe('audio/wav')
+        ->and($resultado['extension'])->toBe('wav')
+        ->and(str_starts_with($audioWav, 'RIFF'))->toBeTrue()
+        ->and(str_contains($audioWav, 'WAVE'))->toBeTrue()
+        ->and(str_ends_with($audioWav, 'pcm-audio-bytes'))->toBeTrue();
+});
+
+test('sintetizarAudioRespuesta devuelve fallback cuando ocurre error de conexion', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+    config()->set('ia.gemini.tts.modelo', 'gemini-3.1-flash-tts-preview');
+    config()->set('ia.gemini.tts.voice', 'Kore');
+    config()->set('ia.gemini.tts.timeout', 20);
+    config()->set('ia.gemini.tts.retries', 1);
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => function () {
+            throw new ConnectionException('cURL error 28: Operation timed out');
+        },
+    ]);
+
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+    $resultado = app(ServicioIAGoogle::class)->sintetizarAudioRespuesta('Prueba de reintento.', $conversacion);
+
+    expect($resultado['audio_wav'])->toBeNull()
+        ->and($resultado['mime_type'])->toBeNull()
+        ->and($resultado['extension'])->toBeNull()
+        ->and($resultado['error'])->toContain('No pude generar el audio');
+});
+
+test('sintetizarAudioRespuesta devuelve fallback legible cuando proveedor falla', function () {
+    config()->set('ia.gemini.api_key', 'gemini-test-key');
+    config()->set('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+    config()->set('ia.gemini.tts.modelo', 'gemini-3.1-flash-tts-preview');
+    config()->set('ia.gemini.tts.voice', 'Kore');
+    config()->set('ia.gemini.tts.timeout', 20);
+    config()->set('ia.gemini.tts.retries', 0);
+
+    Http::preventStrayRequests();
+    Http::fake([
+        'https://generativelanguage.googleapis.com/*' => Http::response([
+            'error' => [
+                'message' => 'This model is currently experiencing high demand. Please try again later.',
+            ],
+        ], 503),
+    ]);
+
+    $conversacion = Conversacion::factory()->for(User::factory(), 'usuario')->create();
+    $resultado = app(ServicioIAGoogle::class)->sintetizarAudioRespuesta('Prueba de error.', $conversacion);
+
+    expect($resultado['audio_wav'])->toBeNull()
+        ->and($resultado['mime_type'])->toBeNull()
+        ->and($resultado['extension'])->toBeNull()
+        ->and($resultado['error'])->toBe('No pude generar el audio en este momento. Intenta de nuevo en breve.');
+});

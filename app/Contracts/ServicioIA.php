@@ -9,6 +9,11 @@ interface ServicioIA
     public function generarRespuesta(string $mensajeUsuario, Conversacion $conversacion): string;
 
     /**
+     * @return array{audio_wav: string|null, mime_type: string|null, extension: string|null, error: string|null}
+     */
+    public function sintetizarAudioRespuesta(string $textoRespuesta, Conversacion $conversacion): array;
+
+    /**
      * @return array{transcripcion: string|null, error: string|null}
      */
     public function transcribirAudio(string $audioBase64, string $mimeType, Conversacion $conversacion): array;

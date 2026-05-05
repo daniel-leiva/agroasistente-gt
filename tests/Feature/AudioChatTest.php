@@ -904,3 +904,177 @@ test('transcripcion de audio no se serializa al frontend del chat', function () 
             ->missing('conversacion.mensajes.0.audios.0.transcripcion')
         );
 });
+
+test('usuario puede generar tts bajo demanda para mensaje del asistente', function () {
+    Storage::fake('private');
+
+    $servicioMock = Mockery::mock(ServicioIA::class);
+    $servicioMock->shouldReceive('sintetizarAudioRespuesta')
+        ->once()
+        ->with('Respuesta del asistente para escuchar', Mockery::type(Conversacion::class))
+        ->andReturn([
+            'audio_wav' => 'fake-wav-binary',
+            'mime_type' => 'audio/wav',
+            'extension' => 'wav',
+            'error' => null,
+        ]);
+    $servicioMock->shouldNotReceive('generarRespuesta');
+    $servicioMock->shouldNotReceive('transcribirAudio');
+    $servicioMock->shouldNotReceive('analizarImagenes');
+    $this->app->instance(ServicioIA::class, $servicioMock);
+
+    $user = User::factory()->create();
+    $conversacion = Conversacion::factory()->create(['user_id' => $user->id]);
+    $mensajeAsistente = $conversacion->mensajes()->create([
+        'user_id' => null,
+        'rol' => 'asistente',
+        'contenido' => 'Respuesta del asistente para escuchar',
+        'estado_ia' => 'completado',
+    ]);
+
+    $this->actingAs($user)
+        ->postJson("/mensajes/{$mensajeAsistente->id}/tts")
+        ->assertSuccessful()
+        ->assertJsonPath('ok', true)
+        ->assertJsonStructure([
+            'ok',
+            'audio' => ['id', 'nombre_original', 'tipo_mime'],
+        ]);
+
+    $audioCreado = $mensajeAsistente->refresh()->audios()->first();
+
+    expect($audioCreado)->not->toBeNull()
+        ->and($audioCreado->tipo_mime)->toBe('audio/wav')
+        ->and($audioCreado->nombre_original)->toContain('respuesta-asistente-');
+
+    Storage::disk('private')->assertExists($audioCreado->ruta_almacenamiento);
+});
+
+test('tts bajo demanda reutiliza audio existente sin duplicar registros', function () {
+    Storage::fake('private');
+
+    $servicioMock = Mockery::mock(ServicioIA::class);
+    $servicioMock->shouldNotReceive('sintetizarAudioRespuesta');
+    $servicioMock->shouldNotReceive('generarRespuesta');
+    $servicioMock->shouldNotReceive('transcribirAudio');
+    $servicioMock->shouldNotReceive('analizarImagenes');
+    $this->app->instance(ServicioIA::class, $servicioMock);
+
+    $user = User::factory()->create();
+    $conversacion = Conversacion::factory()->create(['user_id' => $user->id]);
+    $mensajeAsistente = $conversacion->mensajes()->create([
+        'user_id' => null,
+        'rol' => 'asistente',
+        'contenido' => 'Respuesta lista para audio',
+        'estado_ia' => 'completado',
+    ]);
+
+    $ruta = 'audios_chat/tts/existente.wav';
+    Storage::disk('private')->put($ruta, 'audio-existente');
+    $audioExistente = $mensajeAsistente->audios()->create([
+        'ruta_almacenamiento' => $ruta,
+        'nombre_original' => 'respuesta-asistente-'.$mensajeAsistente->id.'.wav',
+        'tipo_mime' => 'audio/wav',
+        'tamano_bytes' => 14,
+        'duracion_segundos' => null,
+    ]);
+
+    $this->actingAs($user)
+        ->postJson("/mensajes/{$mensajeAsistente->id}/tts")
+        ->assertSuccessful()
+        ->assertJsonPath('ok', true)
+        ->assertJsonPath('audio.id', $audioExistente->id);
+
+    expect($mensajeAsistente->refresh()->audios()->count())->toBe(1);
+});
+
+test('tts bajo demanda devuelve 403 para mensaje de otra persona', function () {
+    Storage::fake('private');
+
+    $propietario = User::factory()->create();
+    $intruso = User::factory()->create();
+    $conversacion = Conversacion::factory()->create(['user_id' => $propietario->id]);
+    $mensajeAsistente = $conversacion->mensajes()->create([
+        'user_id' => null,
+        'rol' => 'asistente',
+        'contenido' => 'Respuesta privada',
+        'estado_ia' => 'completado',
+    ]);
+
+    $this->actingAs($intruso)
+        ->postJson("/mensajes/{$mensajeAsistente->id}/tts")
+        ->assertForbidden();
+});
+
+test('tts bajo demanda falla sin tocar estado ia original del asistente', function () {
+    Storage::fake('private');
+
+    $servicioMock = Mockery::mock(ServicioIA::class);
+    $servicioMock->shouldReceive('sintetizarAudioRespuesta')
+        ->once()
+        ->andReturn([
+            'audio_wav' => null,
+            'mime_type' => null,
+            'extension' => null,
+            'error' => 'No pude generar el audio de esta respuesta en este momento.',
+        ]);
+    $servicioMock->shouldNotReceive('generarRespuesta');
+    $servicioMock->shouldNotReceive('transcribirAudio');
+    $servicioMock->shouldNotReceive('analizarImagenes');
+    $this->app->instance(ServicioIA::class, $servicioMock);
+
+    $user = User::factory()->create();
+    $conversacion = Conversacion::factory()->create(['user_id' => $user->id]);
+    $mensajeAsistente = $conversacion->mensajes()->create([
+        'user_id' => null,
+        'rol' => 'asistente',
+        'contenido' => 'Respuesta con error de audio',
+        'estado_ia' => 'completado',
+        'error_ia' => null,
+        'procesado_ia_en' => now(),
+    ]);
+
+    $estadoOriginal = $mensajeAsistente->estado_ia;
+    $errorOriginal = $mensajeAsistente->error_ia;
+    $procesadoOriginal = optional($mensajeAsistente->procesado_ia_en)?->toDateTimeString();
+
+    $this->actingAs($user)
+        ->postJson("/mensajes/{$mensajeAsistente->id}/tts")
+        ->assertStatus(502)
+        ->assertJsonPath('ok', false)
+        ->assertJsonPath('message', 'No pude generar el audio de esta respuesta en este momento.');
+
+    $mensajeAsistente->refresh();
+
+    expect($mensajeAsistente->audios()->count())->toBe(0)
+        ->and($mensajeAsistente->estado_ia)->toBe($estadoOriginal)
+        ->and($mensajeAsistente->error_ia)->toBe($errorOriginal)
+        ->and(optional($mensajeAsistente->procesado_ia_en)?->toDateTimeString())->toBe($procesadoOriginal);
+});
+
+test('tts bajo demanda rechaza mensajes que no son del asistente', function () {
+    Storage::fake('private');
+
+    $servicioMock = Mockery::mock(ServicioIA::class);
+    $servicioMock->shouldNotReceive('sintetizarAudioRespuesta');
+    $servicioMock->shouldNotReceive('generarRespuesta');
+    $servicioMock->shouldNotReceive('transcribirAudio');
+    $servicioMock->shouldNotReceive('analizarImagenes');
+    $this->app->instance(ServicioIA::class, $servicioMock);
+
+    $user = User::factory()->create();
+    $conversacion = Conversacion::factory()->create(['user_id' => $user->id]);
+    $mensajeUsuario = $conversacion->mensajes()->create([
+        'user_id' => $user->id,
+        'rol' => 'usuario',
+        'contenido' => 'Mensaje del usuario',
+        'estado_ia' => 'completado',
+    ]);
+
+    $this->actingAs($user)
+        ->postJson("/mensajes/{$mensajeUsuario->id}/tts")
+        ->assertStatus(422)
+        ->assertJsonPath('ok', false);
+
+    expect($mensajeUsuario->refresh()->audios()->count())->toBe(0);
+});

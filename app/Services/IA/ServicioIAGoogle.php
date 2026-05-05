@@ -136,6 +136,11 @@ No agregues explicaciones, etiquetas, markdown ni comentarios.
 Si el audio no contiene voz entendible, responde solo: No pude entender el audio con claridad.
 TEXT;
 
+    private const string PROMPT_SINTESIS_AUDIO = <<<'TEXT'
+Convierte el siguiente texto en audio en espanol latinoamericano claro.
+Debes leer unicamente el transcript y no agregar frases extras.
+TEXT;
+
     private const string MENSAJE_IMAGEN_NO_DETECTABLE = 'No pude confirmar el cultivo en la imagen. Por favor toma una foto mas cercana y con buena luz del area afectada, o indicale si es cafe, melon, sandia, maiz o frijol para orientarte mejor.';
 
     /**
@@ -205,6 +210,90 @@ TEXT;
 
         return [
             'transcripcion' => $transcripcion,
+            'error' => null,
+        ];
+    }
+
+    /**
+     * @return array{audio_wav: string|null, mime_type: string|null, extension: string|null, error: string|null}
+     */
+    public function sintetizarAudioRespuesta(string $textoRespuesta, Conversacion $conversacion): array
+    {
+        $apiKey = (string) config('ia.gemini.api_key', '');
+        $baseUrl = rtrim((string) config('ia.gemini.base_url', 'https://generativelanguage.googleapis.com/v1beta'), '/');
+        $modelo = (string) config('ia.gemini.tts.modelo', 'gemini-3.1-flash-tts-preview');
+        $voice = (string) config('ia.gemini.tts.voice', 'Kore');
+        $timeout = (int) config('ia.gemini.tts.timeout', 20);
+        $retries = (int) config('ia.gemini.tts.retries', 1);
+
+        $textoLimpio = trim($textoRespuesta);
+
+        if ($apiKey === '' || $textoLimpio === '') {
+            return $this->resultadoFallbackSintesisAudio('No pude generar el audio de esta respuesta en este momento.');
+        }
+
+        try {
+            $response = Http::baseUrl($baseUrl)
+                ->acceptJson()
+                ->asJson()
+                ->connectTimeout(self::CONNECT_TIMEOUT_SECONDS)
+                ->timeout(max(1, $timeout))
+                ->retry(max(0, $retries), 250)
+                ->withQueryParameters(['key' => $apiKey])
+                ->post("models/{$modelo}:generateContent", [
+                    'contents' => [[
+                        'role' => 'user',
+                        'parts' => [[
+                            'text' => self::PROMPT_SINTESIS_AUDIO."\n\n".'### TRANSCRIPT'."\n".$textoLimpio,
+                        ]],
+                    ]],
+                    'generationConfig' => [
+                        'responseModalities' => ['AUDIO'],
+                        'speechConfig' => [
+                            'voiceConfig' => [
+                                'prebuiltVoiceConfig' => [
+                                    'voiceName' => $voice,
+                                ],
+                            ],
+                        ],
+                    ],
+                ])
+                ->throw();
+        } catch (ConnectionException $exception) {
+            $this->registrarErrorDeConexion($exception, $conversacion, $modelo);
+
+            return $this->resultadoFallbackSintesisAudio('No pude generar el audio porque el servicio no respondio a tiempo.');
+        } catch (RequestException $exception) {
+            $this->registrarErrorDelProveedor($exception, $conversacion, $modelo);
+
+            return $this->resultadoFallbackSintesisAudio($this->mensajeParaErrorDelProveedorSintesisAudio($exception));
+        } catch (Throwable $exception) {
+            Log::warning('Gemini speech synthesis unexpected error', [
+                'exception_class' => $exception::class,
+                'conversation_id' => $conversacion->getKey(),
+                'model' => $modelo,
+                'message_preview' => $this->resumirTexto($exception->getMessage()),
+            ]);
+
+            return $this->resultadoFallbackSintesisAudio('No pude generar el audio de esta respuesta en este momento.');
+        }
+
+        $audioBase64 = $this->extraerAudioBase64DeRespuestaTts($response);
+
+        if ($audioBase64 === null) {
+            return $this->resultadoFallbackSintesisAudio('No pude generar el audio de esta respuesta en este momento.');
+        }
+
+        $audioPcm = base64_decode($audioBase64, true);
+
+        if (! is_string($audioPcm) || $audioPcm === '') {
+            return $this->resultadoFallbackSintesisAudio('No pude generar el audio de esta respuesta en este momento.');
+        }
+
+        return [
+            'audio_wav' => $this->convertirPcmAWav($audioPcm),
+            'mime_type' => 'audio/wav',
+            'extension' => 'wav',
             'error' => null,
         ];
     }
@@ -394,6 +483,19 @@ TEXT;
     {
         return [
             'transcripcion' => null,
+            'error' => $mensaje,
+        ];
+    }
+
+    /**
+     * @return array{audio_wav: null, mime_type: null, extension: null, error: string}
+     */
+    protected function resultadoFallbackSintesisAudio(string $mensaje): array
+    {
+        return [
+            'audio_wav' => null,
+            'mime_type' => null,
+            'extension' => null,
             'error' => $mensaje,
         ];
     }
@@ -728,6 +830,26 @@ TEXT;
         return 'No pude transcribir el audio porque Gemini devolvio un error. Intenta de nuevo en breve.';
     }
 
+    protected function mensajeParaErrorDelProveedorSintesisAudio(RequestException $exception): string
+    {
+        $status = $exception->response?->status();
+        $detalle = $this->extraerDetalleDelProveedor($exception->response);
+
+        if ($status === 401 || $status === 403 || str_contains($detalle, 'api key')) {
+            return 'No pude generar el audio de esta respuesta en este momento.';
+        }
+
+        if ($status === 429 || $this->esRateLimit($detalle)) {
+            return 'El servicio de audio esta temporalmente ocupado. Intenta de nuevo en un momento.';
+        }
+
+        if ($status === 500 || $status === 503 || str_contains($detalle, 'high demand')) {
+            return 'No pude generar el audio en este momento. Intenta de nuevo en breve.';
+        }
+
+        return 'No pude generar el audio de esta respuesta en este momento.';
+    }
+
     protected function mensajeErrorConexionTranscripcion(ConnectionException $exception): string
     {
         if ($this->esErrorSsl($exception)) {
@@ -890,6 +1012,57 @@ TEXT;
         $texto = preg_replace("/\n{3,}/u", "\n\n", $texto) ?? $texto;
 
         return trim($texto);
+    }
+
+    protected function extraerAudioBase64DeRespuestaTts(Response $response): ?string
+    {
+        $partes = $response->json('candidates.0.content.parts', []);
+
+        if (! is_array($partes)) {
+            return null;
+        }
+
+        foreach ($partes as $parte) {
+            if (! is_array($parte)) {
+                continue;
+            }
+
+            $base64 = $parte['inlineData']['data'] ?? $parte['inline_data']['data'] ?? null;
+
+            if (is_string($base64) && trim($base64) !== '') {
+                return trim($base64);
+            }
+        }
+
+        return null;
+    }
+
+    protected function convertirPcmAWav(
+        string $audioPcm,
+        int $sampleRate = 24000,
+        int $channels = 1,
+        int $bitsPerSample = 16
+    ): string {
+        $blockAlign = (int) ($channels * ($bitsPerSample / 8));
+        $byteRate = $sampleRate * $blockAlign;
+        $dataLength = strlen($audioPcm);
+        $riffChunkSize = 36 + $dataLength;
+
+        $encabezado = 'RIFF'
+            .pack('V', $riffChunkSize)
+            .'WAVE'
+            .'fmt '
+            .pack('V', 16)
+            .pack('v', 1)
+            .pack('v', $channels)
+            .pack('V', $sampleRate)
+            .pack('V', $byteRate)
+            .pack('v', $blockAlign)
+            .pack('v', $bitsPerSample)
+            .'data'
+            .pack('V', $dataLength);
+
+        return $encabezado.$audioPcm;
     }
 
     protected function normalizarTextoVisual(string $texto): string
