@@ -79,7 +79,7 @@ const breadcrumbs = computed(() => {
             href: index(),
         },
         {
-            title: props.conversacion.titulo ?? 'ConversaciÃ³n',
+            title: props.conversacion.titulo ?? 'Conversación',
             href: show({ conversacion: props.conversacion.id }),
         },
     ];
@@ -100,10 +100,10 @@ const form = useForm({
 const esConversacionVacia = computed(() => props.conversacion.mensajes.length === 0);
 
 const opcionesCultivo: Array<{ valor: CultivoClave; etiqueta: string }> = [
-    { valor: 'cafe', etiqueta: 'CafÃ©' },
-    { valor: 'melon', etiqueta: 'MelÃ³n' },
-    { valor: 'sandia', etiqueta: 'SandÃ­a' },
-    { valor: 'maiz', etiqueta: 'MaÃ­z' },
+    { valor: 'cafe', etiqueta: 'Café' },
+    { valor: 'melon', etiqueta: 'Melón' },
+    { valor: 'sandia', etiqueta: 'Sandía' },
+    { valor: 'maiz', etiqueta: 'Maíz' },
     { valor: 'frijol', etiqueta: 'Frijol' },
 ];
 
@@ -277,7 +277,7 @@ const clasesEstadoAudio = computed(() => {
 });
 const tituloEstadoAudio = computed(() => {
     if (audioEstado.value === 'solicitando_permiso') {
-        return 'Solicitando permiso de micrÃ³fono...';
+        return 'Solicitando permiso de micrófono...';
     }
 
     if (audioEstado.value === 'grabando') {
@@ -285,7 +285,7 @@ const tituloEstadoAudio = computed(() => {
     }
 
     if (audioEstado.value === 'grabacion_lista') {
-        return 'GrabaciÃ³n lista';
+        return 'Grabación lista';
     }
 
     if (audioEstado.value === 'error') {
@@ -293,7 +293,7 @@ const tituloEstadoAudio = computed(() => {
     }
 
     if (audioEstado.value === 'cancelado') {
-        return 'GrabaciÃ³n cancelada';
+        return 'Grabación cancelada';
     }
 
     return '';
@@ -467,7 +467,7 @@ const iniciarTemporizadoresGrabacion = () => {
             return;
         }
 
-        mensajeAudio.value = `Se alcanzÃ³ el lÃ­mite de ${DURACION_MAXIMA_AUDIO_SEGUNDOS} segundos.`;
+        mensajeAudio.value = `Se alcanzó el límite de ${DURACION_MAXIMA_AUDIO_SEGUNDOS} segundos.`;
         detenerGrabacion();
     }, DURACION_MAXIMA_AUDIO_SEGUNDOS * 1000);
 };
@@ -475,19 +475,19 @@ const iniciarTemporizadoresGrabacion = () => {
 const mensajeErrorAudio = (error: unknown): string => {
     if (error instanceof DOMException) {
         if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
-            return 'No se concediÃ³ permiso para usar el micrÃ³fono.';
+            return 'No se concedió permiso para usar el micrófono.';
         }
 
         if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
-            return 'No se encontrÃ³ un micrÃ³fono disponible.';
+            return 'No se encontró un micrófono disponible.';
         }
 
         if (error.name === 'NotReadableError') {
-            return 'No fue posible acceder al micrÃ³fono en este momento.';
+            return 'No fue posible acceder al micrófono en este momento.';
         }
     }
 
-    return 'OcurriÃ³ un error inesperado al intentar grabar audio.';
+    return 'Ocurrió un error inesperado al intentar grabar audio.';
 };
 
 const cerrarVisor = () => {
@@ -629,9 +629,9 @@ const iniciarGrabacion = async () => {
         audioEstado.value = 'error';
 
         if (sinGetUserMedia && !contextoSeguridad.esContextoSeguro) {
-            mensajeAudio.value = 'Para grabar audio, abre la aplicaciÃ³n con HTTPS o localhost.';
+            mensajeAudio.value = 'Para grabar audio, abre la aplicación con HTTPS o localhost.';
         } else {
-            mensajeAudio.value = 'Tu navegador no soporta grabaciÃ³n de audio.';
+            mensajeAudio.value = 'Tu navegador no soporta grabación de audio.';
         }
 
         return;
@@ -641,7 +641,7 @@ const iniciarGrabacion = async () => {
 
     if (!mediaRecorderCtor) {
         audioEstado.value = 'error';
-        mensajeAudio.value = 'Tu navegador no soporta grabaciÃ³n de audio.';
+        mensajeAudio.value = 'Tu navegador no soporta grabación de audio.';
 
         return;
     }
@@ -687,7 +687,7 @@ const iniciarGrabacion = async () => {
 
         mediaRecorder.onerror = () => {
             audioEstado.value = 'error';
-            mensajeAudio.value = 'OcurriÃ³ un error durante la grabaciÃ³n.';
+            mensajeAudio.value = 'Ocurrió un error durante la grabación.';
             detenerTemporizadoresGrabacion();
             detenerTracksMicrofono();
             mediaRecorderRef.value = null;
@@ -706,7 +706,7 @@ const iniciarGrabacion = async () => {
 
             if (partesAudio.value.length === 0) {
                 audioEstado.value = 'error';
-                mensajeAudio.value = 'No se pudo generar una grabaciÃ³n vÃ¡lida.';
+                mensajeAudio.value = 'No se pudo generar una grabación válida.';
 
                 return;
             }
@@ -716,7 +716,7 @@ const iniciarGrabacion = async () => {
 
             if (blobAudio.size === 0) {
                 audioEstado.value = 'error';
-                mensajeAudio.value = 'La grabaciÃ³n quedÃ³ vacÃ­a, intenta nuevamente.';
+                mensajeAudio.value = 'La grabación quedó vacía, intenta nuevamente.';
 
                 return;
             }
@@ -757,7 +757,7 @@ const detenerGrabacion = () => {
 const cancelarGrabacion = () => {
     if (audioEstado.value === 'solicitando_permiso') {
         audioEstado.value = 'cancelado';
-        mensajeAudio.value = 'Se cancelÃ³ la solicitud de grabaciÃ³n.';
+        mensajeAudio.value = 'Se canceló la solicitud de grabación.';
         detenerTemporizadoresGrabacion();
         detenerTracksMicrofono();
         mediaRecorderRef.value = null;
@@ -781,7 +781,7 @@ const cancelarGrabacion = () => {
     mediaRecorderRef.value = null;
     form.audio = null;
     audioEstado.value = 'cancelado';
-    mensajeAudio.value = 'GrabaciÃ³n cancelada.';
+    mensajeAudio.value = 'Grabación cancelada.';
 };
 
 const eliminarGrabacion = () => {
@@ -963,7 +963,7 @@ const obtenerRenderMensajeUsuario = (contenido: string): MensajeUsuarioRender =>
     }
 
     const imagenUnaMatch = contenidoLimpio.match(
-        /^Cultivo seleccionado:\s*(.+?)\.\s*El usuario adjunt[oÃ³]\s+una imagen para an[aÃ¡]lisis\.\s*$/iu
+        /^Cultivo seleccionado:\s*(.+?)\.\s*El usuario adjunt[oó]\s+una imagen para an[aá]lisis\.\s*$/iu
     );
 
     if (imagenUnaMatch) {
@@ -980,7 +980,7 @@ const obtenerRenderMensajeUsuario = (contenido: string): MensajeUsuarioRender =>
     }
 
     const imagenVariasMatch = contenidoLimpio.match(
-        /^Cultivo seleccionado:\s*(.+?)\.\s*El usuario adjunt[oÃ³]\s+(?:\d+|varias)\s+im[aÃ¡]genes para an[aÃ¡]lisis\.\s*$/iu
+        /^Cultivo seleccionado:\s*(.+?)\.\s*El usuario adjunt[oó]\s+(?:\d+|varias)\s+im[aá]genes para an[aá]lisis\.\s*$/iu
     );
 
     if (imagenVariasMatch) {
@@ -996,7 +996,7 @@ const obtenerRenderMensajeUsuario = (contenido: string): MensajeUsuarioRender =>
         return render;
     }
 
-    if (/^audio adjunto\.\s*transcripci[oÃ³]n pendiente\.?$/iu.test(contenidoLimpio)) {
+    if (/^audio adjunto\.\s*transcripci[oó]n pendiente\.?$/iu.test(contenidoLimpio)) {
         const render: MensajeUsuarioRender = {
             esEnriquecido: false,
             etiquetaCultivo: null,
@@ -1177,10 +1177,10 @@ const construirContenidoConContextoGuiado = (
 
     if (tieneImagenes) {
         if (cantidadImagenes > 1) {
-            return `Cultivo seleccionado: ${cultivoContexto}. El usuario adjuntÃ³ ${cantidadImagenes} imÃ¡genes para anÃ¡lisis.`;
+            return `Cultivo seleccionado: ${cultivoContexto}. El usuario adjuntó ${cantidadImagenes} imágenes para análisis.`;
         }
 
-        return `Cultivo seleccionado: ${cultivoContexto}. El usuario adjuntÃ³ una imagen para anÃ¡lisis.`;
+        return `Cultivo seleccionado: ${cultivoContexto}. El usuario adjuntó una imagen para análisis.`;
     }
 
     return contenidoLimpio;
@@ -1394,16 +1394,16 @@ const enviarMensaje = () => {
 </script>
 
 <template>
-    <Head :title="conversacion.titulo ?? 'ConversaciÃ³n'" />
+    <Head :title="conversacion.titulo ?? 'Conversación'" />
 
     <div class="flex h-[calc(100vh-theme(spacing.16))] flex-col bg-gray-50 dark:bg-zinc-950">
-        <!-- Header MÃ³vil -->
+        <!-- Header Móvil -->
         <div class="flex items-center gap-3 border-b border-sidebar-border/70 bg-white px-4 py-3 dark:border-sidebar-border dark:bg-zinc-900 md:hidden">
             <Link :href="index()" class="text-gray-500 hover:text-gray-700 dark:text-zinc-400 dark:hover:text-zinc-200">
                 <ChevronLeft class="h-6 w-6" />
             </Link>
             <h2 class="truncate text-sm font-semibold text-gray-900 dark:text-white">
-                {{ conversacion.titulo ?? 'ConversaciÃ³n' }}
+                {{ conversacion.titulo ?? 'Conversación' }}
             </h2>
         </div>
 
@@ -1415,7 +1415,7 @@ const enviarMensaje = () => {
                         <Bot class="h-5 w-5 text-green-700 dark:text-green-400" />
                     </div>
                     <div class="rounded-2xl rounded-bl-none border border-sidebar-border/70 bg-white px-4 py-2 text-sm text-gray-900 shadow-sm dark:border-sidebar-border dark:bg-zinc-900 dark:text-zinc-100">
-                        Hola, soy AgroAsistente GT. Â¿Con quÃ© cultivo necesitas ayuda hoy?
+                        Hola, soy AgroAsistente GT. ¿Con qué cultivo necesitas ayuda hoy?
                     </div>
                 </div>
 
@@ -1467,7 +1467,7 @@ const enviarMensaje = () => {
                             Perfecto, trabajaremos con {{ etiquetaSeleccionGuiada }}.
                         </p>
                         <p class="mt-1">
-                            CuÃ©ntame quÃ© problema observas y, si puedes, sube una foto.
+                            Cuéntame qué problema observas y, si puedes, sube una foto.
                         </p>
                     </div>
                 </div>
@@ -1494,7 +1494,7 @@ const enviarMensaje = () => {
                                 : 'bg-white text-gray-900 dark:bg-zinc-900 dark:text-zinc-100 rounded-bl-none border border-sidebar-border/70'
                         "
                     >
-                        <!-- ImÃ¡genes adjuntas (mensajes del usuario) -->
+                        <!-- Imágenes adjuntas (mensajes del usuario) -->
                         <div
                             v-if="mensaje.rol === 'usuario' && mensaje.imagenes && mensaje.imagenes.length > 0"
                             class="mb-3 grid gap-2"
@@ -1631,7 +1631,7 @@ const enviarMensaje = () => {
                     </div>
                 </div>
 
-                <!-- Resultado del anÃ¡lisis visual (debajo del mensaje del usuario con imÃ¡genes) -->
+                <!-- Resultado del análisis visual (debajo del mensaje del usuario con imágenes) -->
                 <div
                     v-if="
                         mensaje.rol === 'usuario' &&
@@ -1660,7 +1660,7 @@ const enviarMensaje = () => {
                         </div>
                         <div v-if="mensaje.resultado_analisis.requiere_asesor_humano" class="mt-1 flex items-center gap-1 text-amber-700 dark:text-amber-400">
                             <AlertTriangle class="h-3 w-3" />
-                            <span>Se recomienda consultar con un asesor agrÃ­cola.</span>
+                            <span>Se recomienda consultar con un asesor agrícola.</span>
                         </div>
                     </div>
                 </div>
@@ -1735,7 +1735,7 @@ const enviarMensaje = () => {
                     </div>
 
                     <p v-if="seleccionGuiadaCompleta" class="mt-2 text-xs text-green-800 dark:text-green-300">
-                        CuÃ©ntame quÃ© problema observas y, si puedes, sube una foto.
+                        Cuéntame qué problema observas y, si puedes, sube una foto.
                     </p>
                 </div>
 
@@ -1748,7 +1748,7 @@ const enviarMensaje = () => {
                             Cultivo seleccionado: {{ etiquetaSeleccionGuiada }}
                         </p>
                         <p class="mt-1 text-[11px] text-green-700/90 dark:text-green-300/90">
-                            Este contexto se enviarÃ¡ junto con tu consulta.
+                            Este contexto se enviará junto con tu consulta.
                         </p>
                     </div>
 
@@ -1785,7 +1785,7 @@ const enviarMensaje = () => {
                         <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-600 dark:text-zinc-300">
                             <p class="truncate">
                                 {{ audioTemporal.file.name }}
-                                <span v-if="tamanoAudioFormateado">Â· {{ tamanoAudioFormateado }}</span>
+                                <span v-if="tamanoAudioFormateado">· {{ tamanoAudioFormateado }}</span>
                             </p>
                             <button
                                 type="button"
@@ -1797,12 +1797,12 @@ const enviarMensaje = () => {
                             </button>
                         </div>
                         <p class="text-[11px] text-gray-500 dark:text-zinc-400">
-                            Si envÃ­as solo audio, AgroAsistente lo transcribirÃ¡. Si tambiÃ©n escribes texto, ese texto serÃ¡ tu consulta principal y el audio quedarÃ¡ adjunto.
+                            Si envías solo audio, AgroAsistente lo transcribirá. Si también escribes texto, ese texto será tu consulta principal y el audio quedará adjunto.
                         </p>
                     </div>
                 </div>
 
-                <!-- PrevisualizaciÃ³n de imÃ¡genes seleccionadas -->
+                <!-- Previsualización de imágenes seleccionadas -->
                 <div v-if="previsualizaciones.length > 0" class="mb-2 -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
                     <div
                         v-for="(src, i) in previsualizaciones"
@@ -1828,8 +1828,8 @@ const enviarMensaje = () => {
                             type="button"
                             @click="detenerGrabacion"
                             class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-amber-500 bg-amber-50 text-amber-700 transition-colors hover:bg-amber-100 dark:border-amber-600 dark:bg-amber-950/30 dark:text-amber-300 dark:hover:bg-amber-950/40"
-                            title="Detener grabaciÃ³n"
-                            aria-label="Detener grabaciÃ³n"
+                            title="Detener grabación"
+                            aria-label="Detener grabación"
                         >
                             <Square class="h-4 w-4" />
                         </button>
@@ -1837,8 +1837,8 @@ const enviarMensaje = () => {
                             type="button"
                             @click="cancelarGrabacion"
                             class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-red-500 bg-red-50 text-red-600 transition-colors hover:bg-red-100 dark:border-red-700 dark:bg-red-950/30 dark:text-red-300 dark:hover:bg-red-950/40"
-                            title="Cancelar grabaciÃ³n"
-                            aria-label="Cancelar grabaciÃ³n"
+                            title="Cancelar grabación"
+                            aria-label="Cancelar grabación"
                         >
                             <X class="h-4 w-4" />
                         </button>
@@ -1849,7 +1849,7 @@ const enviarMensaje = () => {
                         :disabled="!puedeIniciarGrabacion"
                         @click="iniciarGrabacion"
                         class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-gray-300 text-gray-500 transition-colors hover:border-green-600 hover:text-green-600 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-400"
-                        :title="audioEstado === 'solicitando_permiso' ? 'Solicitando permiso de micrÃ³fono...' : 'Grabar audio'"
+                        :title="audioEstado === 'solicitando_permiso' ? 'Solicitando permiso de micrófono...' : 'Grabar audio'"
                         aria-label="Grabar audio"
                     >
                         <Mic
@@ -1957,7 +1957,7 @@ const enviarMensaje = () => {
                     {{ mensajeErrorEnvio }}
                 </p>
                 <p class="mt-1 text-center text-[9px] leading-tight text-gray-400/90 dark:text-zinc-500">
-                    AgroAsistente GT puede cometer errores. Verifica informaciÃ³n importante antes de aplicar una acciÃ³n.
+                    AgroAsistente GT puede cometer errores. Verifica información importante antes de aplicar una acción.
                 </p>
             </div>
         </div>
