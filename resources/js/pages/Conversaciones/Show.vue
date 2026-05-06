@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { Head, Link, setLayoutProps, useForm, usePoll } from '@inertiajs/vue3';
-import { ChevronLeft, Send, User, Bot, Paperclip, X, ImageIcon, AlertTriangle, Mic, Square, Trash2, Volume2 } from 'lucide-vue-next';
+import { ChevronLeft, Send, User, Bot, Plus, Paperclip, Camera, X, ImageIcon, AlertTriangle, Mic, Square, Trash2, Volume2 } from 'lucide-vue-next';
 import { computed, watch, watchEffect, ref, onMounted, onBeforeUnmount } from 'vue';
 import audios from '@/routes/audios';
 import { index, show } from '@/routes/conversaciones';
 import { store as storeMensaje } from '@/routes/conversaciones/mensajes';
-import { store as storeTtsMensaje } from '@/routes/mensajes/tts';
 import imagenes from '@/routes/imagenes';
+import { store as storeTtsMensaje } from '@/routes/mensajes/tts';
 
 type ImagenMensaje = {
     id: number;
@@ -79,7 +79,7 @@ const breadcrumbs = computed(() => {
             href: index(),
         },
         {
-            title: props.conversacion.titulo ?? 'Conversación',
+            title: props.conversacion.titulo ?? 'ConversaciÃ³n',
             href: show({ conversacion: props.conversacion.id }),
         },
     ];
@@ -100,10 +100,10 @@ const form = useForm({
 const esConversacionVacia = computed(() => props.conversacion.mensajes.length === 0);
 
 const opcionesCultivo: Array<{ valor: CultivoClave; etiqueta: string }> = [
-    { valor: 'cafe', etiqueta: 'Café' },
-    { valor: 'melon', etiqueta: 'Melón' },
-    { valor: 'sandia', etiqueta: 'Sandía' },
-    { valor: 'maiz', etiqueta: 'Maíz' },
+    { valor: 'cafe', etiqueta: 'CafÃ©' },
+    { valor: 'melon', etiqueta: 'MelÃ³n' },
+    { valor: 'sandia', etiqueta: 'SandÃ­a' },
+    { valor: 'maiz', etiqueta: 'MaÃ­z' },
     { valor: 'frijol', etiqueta: 'Frijol' },
 ];
 
@@ -202,6 +202,10 @@ const hayMensajesProcesando = computed(() => props.conversacion.mensajes.some((m
 
 const previsualizaciones = ref<string[]>([]);
 const fileInputRef = ref<HTMLInputElement | null>(null);
+const cameraInputRef = ref<HTMLInputElement | null>(null);
+const botonAdjuntosRef = ref<HTMLButtonElement | null>(null);
+const menuAdjuntosRef = ref<HTMLElement | null>(null);
+const menuAdjuntosAbierto = ref(false);
 const imagenesConError = ref<Record<number, boolean>>({});
 const imagenVisor = ref<ImagenVisor | null>(null);
 const imagenVisorConError = ref(false);
@@ -235,6 +239,9 @@ const MIME_TYPES_AUDIO_PREFERIDOS = [
 const audioGrabando = computed(() => audioEstado.value === 'grabando');
 const audioListo = computed(() => audioEstado.value === 'grabacion_lista');
 const tieneAudioListo = computed(() => audioTemporal.value !== null);
+const accionesAdjuntosDeshabilitadas = computed(() => {
+    return form.imagenes.length >= 5 || form.processing || audioGrabando.value || audioEstado.value === 'solicitando_permiso';
+});
 const duracionGrabacionFormateada = computed(() => formatearDuracion(tiempoGrabacionSegundos.value));
 const duracionMaximaAudioFormateada = computed(() => formatearDuracion(DURACION_MAXIMA_AUDIO_SEGUNDOS));
 const tamanoAudioFormateado = computed(() => {
@@ -270,7 +277,7 @@ const clasesEstadoAudio = computed(() => {
 });
 const tituloEstadoAudio = computed(() => {
     if (audioEstado.value === 'solicitando_permiso') {
-        return 'Solicitando permiso de micrófono...';
+        return 'Solicitando permiso de micrÃ³fono...';
     }
 
     if (audioEstado.value === 'grabando') {
@@ -278,7 +285,7 @@ const tituloEstadoAudio = computed(() => {
     }
 
     if (audioEstado.value === 'grabacion_lista') {
-        return 'Grabación lista';
+        return 'GrabaciÃ³n lista';
     }
 
     if (audioEstado.value === 'error') {
@@ -286,7 +293,7 @@ const tituloEstadoAudio = computed(() => {
     }
 
     if (audioEstado.value === 'cancelado') {
-        return 'Grabación cancelada';
+        return 'GrabaciÃ³n cancelada';
     }
 
     return '';
@@ -460,7 +467,7 @@ const iniciarTemporizadoresGrabacion = () => {
             return;
         }
 
-        mensajeAudio.value = `Se alcanzó el límite de ${DURACION_MAXIMA_AUDIO_SEGUNDOS} segundos.`;
+        mensajeAudio.value = `Se alcanzÃ³ el lÃ­mite de ${DURACION_MAXIMA_AUDIO_SEGUNDOS} segundos.`;
         detenerGrabacion();
     }, DURACION_MAXIMA_AUDIO_SEGUNDOS * 1000);
 };
@@ -468,19 +475,19 @@ const iniciarTemporizadoresGrabacion = () => {
 const mensajeErrorAudio = (error: unknown): string => {
     if (error instanceof DOMException) {
         if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
-            return 'No se concedió permiso para usar el micrófono.';
+            return 'No se concediÃ³ permiso para usar el micrÃ³fono.';
         }
 
         if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
-            return 'No se encontró un micrófono disponible.';
+            return 'No se encontrÃ³ un micrÃ³fono disponible.';
         }
 
         if (error.name === 'NotReadableError') {
-            return 'No fue posible acceder al micrófono en este momento.';
+            return 'No fue posible acceder al micrÃ³fono en este momento.';
         }
     }
 
-    return 'Ocurrió un error inesperado al intentar grabar audio.';
+    return 'OcurriÃ³ un error inesperado al intentar grabar audio.';
 };
 
 const cerrarVisor = () => {
@@ -527,7 +534,39 @@ const limpiarSeleccionGuiada = () => {
     varianteSeleccionada.value = null;
 };
 
+const cerrarMenuAdjuntos = () => {
+    menuAdjuntosAbierto.value = false;
+};
+
+const alternarMenuAdjuntos = () => {
+    if (accionesAdjuntosDeshabilitadas.value) {
+        return;
+    }
+
+    menuAdjuntosAbierto.value = !menuAdjuntosAbierto.value;
+};
+
+const abrirSelectorGaleria = () => {
+    if (accionesAdjuntosDeshabilitadas.value) {
+        return;
+    }
+
+    cerrarMenuAdjuntos();
+    fileInputRef.value?.click();
+};
+
+const abrirSelectorCamara = () => {
+    if (accionesAdjuntosDeshabilitadas.value) {
+        return;
+    }
+
+    cerrarMenuAdjuntos();
+    cameraInputRef.value?.click();
+};
+
 const seleccionarImagenes = (event: Event) => {
+    cerrarMenuAdjuntos();
+
     const input = event.target as HTMLInputElement;
 
     if (!input.files) {
@@ -557,6 +596,24 @@ const quitarImagen = (indice: number) => {
     previsualizaciones.value.splice(indice, 1);
 };
 
+const manejarClickFueraAdjuntos = (event: MouseEvent) => {
+    if (!menuAdjuntosAbierto.value) {
+        return;
+    }
+
+    const target = event.target as Node | null;
+
+    if (!target) {
+        return;
+    }
+
+    if (menuAdjuntosRef.value?.contains(target) || botonAdjuntosRef.value?.contains(target)) {
+        return;
+    }
+
+    cerrarMenuAdjuntos();
+};
+
 const iniciarGrabacion = async () => {
     if (!puedeIniciarGrabacion.value) {
         return;
@@ -572,9 +629,9 @@ const iniciarGrabacion = async () => {
         audioEstado.value = 'error';
 
         if (sinGetUserMedia && !contextoSeguridad.esContextoSeguro) {
-            mensajeAudio.value = 'Para grabar audio, abre la aplicación con HTTPS o localhost.';
+            mensajeAudio.value = 'Para grabar audio, abre la aplicaciÃ³n con HTTPS o localhost.';
         } else {
-            mensajeAudio.value = 'Tu navegador no soporta grabación de audio.';
+            mensajeAudio.value = 'Tu navegador no soporta grabaciÃ³n de audio.';
         }
 
         return;
@@ -584,7 +641,7 @@ const iniciarGrabacion = async () => {
 
     if (!mediaRecorderCtor) {
         audioEstado.value = 'error';
-        mensajeAudio.value = 'Tu navegador no soporta grabación de audio.';
+        mensajeAudio.value = 'Tu navegador no soporta grabaciÃ³n de audio.';
 
         return;
     }
@@ -608,7 +665,7 @@ const iniciarGrabacion = async () => {
             mediaRecorder = mimeTypePreferido
                 ? new mediaRecorderCtor(stream, { mimeType: mimeTypePreferido })
                 : new mediaRecorderCtor(stream);
-        } catch (error) {
+        } catch {
             mimeTypeSeleccionado = undefined;
             mediaRecorder = new mediaRecorderCtor(stream);
         }
@@ -628,9 +685,9 @@ const iniciarGrabacion = async () => {
             }
         };
 
-        mediaRecorder.onerror = (event) => {
+        mediaRecorder.onerror = () => {
             audioEstado.value = 'error';
-            mensajeAudio.value = 'Ocurrió un error durante la grabación.';
+            mensajeAudio.value = 'OcurriÃ³ un error durante la grabaciÃ³n.';
             detenerTemporizadoresGrabacion();
             detenerTracksMicrofono();
             mediaRecorderRef.value = null;
@@ -649,7 +706,7 @@ const iniciarGrabacion = async () => {
 
             if (partesAudio.value.length === 0) {
                 audioEstado.value = 'error';
-                mensajeAudio.value = 'No se pudo generar una grabación válida.';
+                mensajeAudio.value = 'No se pudo generar una grabaciÃ³n vÃ¡lida.';
 
                 return;
             }
@@ -659,7 +716,7 @@ const iniciarGrabacion = async () => {
 
             if (blobAudio.size === 0) {
                 audioEstado.value = 'error';
-                mensajeAudio.value = 'La grabación quedó vacía, intenta nuevamente.';
+                mensajeAudio.value = 'La grabaciÃ³n quedÃ³ vacÃ­a, intenta nuevamente.';
 
                 return;
             }
@@ -700,7 +757,7 @@ const detenerGrabacion = () => {
 const cancelarGrabacion = () => {
     if (audioEstado.value === 'solicitando_permiso') {
         audioEstado.value = 'cancelado';
-        mensajeAudio.value = 'Se canceló la solicitud de grabación.';
+        mensajeAudio.value = 'Se cancelÃ³ la solicitud de grabaciÃ³n.';
         detenerTemporizadoresGrabacion();
         detenerTracksMicrofono();
         mediaRecorderRef.value = null;
@@ -724,7 +781,7 @@ const cancelarGrabacion = () => {
     mediaRecorderRef.value = null;
     form.audio = null;
     audioEstado.value = 'cancelado';
-    mensajeAudio.value = 'Grabación cancelada.';
+    mensajeAudio.value = 'GrabaciÃ³n cancelada.';
 };
 
 const eliminarGrabacion = () => {
@@ -768,6 +825,12 @@ const marcarErrorVisor = () => {
 const manejarEscape = (event: KeyboardEvent) => {
     if (event.key === 'Escape' && imagenVisor.value) {
         cerrarVisor();
+
+        return;
+    }
+
+    if (event.key === 'Escape' && menuAdjuntosAbierto.value) {
+        cerrarMenuAdjuntos();
     }
 };
 
@@ -790,10 +853,12 @@ onMounted(() => {
     montado.value = true;
     scrollToBottom();
     window.addEventListener('keydown', manejarEscape);
+    window.addEventListener('click', manejarClickFueraAdjuntos);
 });
 
 onBeforeUnmount(() => {
     window.removeEventListener('keydown', manejarEscape);
+    window.removeEventListener('click', manejarClickFueraAdjuntos);
     detenerPollingProcesamiento();
 
     if (mediaRecorderRef.value && mediaRecorderRef.value.state !== 'inactive') {
@@ -898,7 +963,7 @@ const obtenerRenderMensajeUsuario = (contenido: string): MensajeUsuarioRender =>
     }
 
     const imagenUnaMatch = contenidoLimpio.match(
-        /^Cultivo seleccionado:\s*(.+?)\.\s*El usuario adjunt[oó]\s+una imagen para an[aá]lisis\.\s*$/iu
+        /^Cultivo seleccionado:\s*(.+?)\.\s*El usuario adjunt[oÃ³]\s+una imagen para an[aÃ¡]lisis\.\s*$/iu
     );
 
     if (imagenUnaMatch) {
@@ -915,7 +980,7 @@ const obtenerRenderMensajeUsuario = (contenido: string): MensajeUsuarioRender =>
     }
 
     const imagenVariasMatch = contenidoLimpio.match(
-        /^Cultivo seleccionado:\s*(.+?)\.\s*El usuario adjunt[oó]\s+(?:\d+|varias)\s+im[aá]genes para an[aá]lisis\.\s*$/iu
+        /^Cultivo seleccionado:\s*(.+?)\.\s*El usuario adjunt[oÃ³]\s+(?:\d+|varias)\s+im[aÃ¡]genes para an[aÃ¡]lisis\.\s*$/iu
     );
 
     if (imagenVariasMatch) {
@@ -931,7 +996,7 @@ const obtenerRenderMensajeUsuario = (contenido: string): MensajeUsuarioRender =>
         return render;
     }
 
-    if (/^audio adjunto\.\s*transcripci[oó]n pendiente\.?$/iu.test(contenidoLimpio)) {
+    if (/^audio adjunto\.\s*transcripci[oÃ³]n pendiente\.?$/iu.test(contenidoLimpio)) {
         const render: MensajeUsuarioRender = {
             esEnriquecido: false,
             etiquetaCultivo: null,
@@ -1112,10 +1177,10 @@ const construirContenidoConContextoGuiado = (
 
     if (tieneImagenes) {
         if (cantidadImagenes > 1) {
-            return `Cultivo seleccionado: ${cultivoContexto}. El usuario adjuntó ${cantidadImagenes} imágenes para análisis.`;
+            return `Cultivo seleccionado: ${cultivoContexto}. El usuario adjuntÃ³ ${cantidadImagenes} imÃ¡genes para anÃ¡lisis.`;
         }
 
-        return `Cultivo seleccionado: ${cultivoContexto}. El usuario adjuntó una imagen para análisis.`;
+        return `Cultivo seleccionado: ${cultivoContexto}. El usuario adjuntÃ³ una imagen para anÃ¡lisis.`;
     }
 
     return contenidoLimpio;
@@ -1259,6 +1324,8 @@ const generarAudioAsistente = async (mensaje: Mensaje) => {
 };
 
 const enviarMensaje = () => {
+    cerrarMenuAdjuntos();
+
     const contenidoOriginal = form.contenido;
     const contenidoLimpio = contenidoOriginal.trim();
     const tieneContenido = contenidoLimpio !== '';
@@ -1327,20 +1394,20 @@ const enviarMensaje = () => {
 </script>
 
 <template>
-    <Head :title="conversacion.titulo ?? 'Conversación'" />
+    <Head :title="conversacion.titulo ?? 'ConversaciÃ³n'" />
 
     <div class="flex h-[calc(100vh-theme(spacing.16))] flex-col bg-gray-50 dark:bg-zinc-950">
-        <!-- Header Móvil -->
+        <!-- Header MÃ³vil -->
         <div class="flex items-center gap-3 border-b border-sidebar-border/70 bg-white px-4 py-3 dark:border-sidebar-border dark:bg-zinc-900 md:hidden">
             <Link :href="index()" class="text-gray-500 hover:text-gray-700 dark:text-zinc-400 dark:hover:text-zinc-200">
                 <ChevronLeft class="h-6 w-6" />
             </Link>
             <h2 class="truncate text-sm font-semibold text-gray-900 dark:text-white">
-                {{ conversacion.titulo ?? 'Conversación' }}
+                {{ conversacion.titulo ?? 'ConversaciÃ³n' }}
             </h2>
         </div>
 
-        <!-- Área de Mensajes -->
+        <!-- Area de Mensajes -->
         <div ref="scrollContainer" class="flex-1 overflow-y-auto p-4 space-y-4">
             <div v-if="esConversacionVacia" class="mx-auto w-full max-w-md space-y-3 py-3">
                 <div class="flex items-end gap-2">
@@ -1348,7 +1415,7 @@ const enviarMensaje = () => {
                         <Bot class="h-5 w-5 text-green-700 dark:text-green-400" />
                     </div>
                     <div class="rounded-2xl rounded-bl-none border border-sidebar-border/70 bg-white px-4 py-2 text-sm text-gray-900 shadow-sm dark:border-sidebar-border dark:bg-zinc-900 dark:text-zinc-100">
-                        Hola, soy AgroAsistente GT. ¿Con qué cultivo necesitas ayuda hoy?
+                        Hola, soy AgroAsistente GT. Â¿Con quÃ© cultivo necesitas ayuda hoy?
                     </div>
                 </div>
 
@@ -1400,7 +1467,7 @@ const enviarMensaje = () => {
                             Perfecto, trabajaremos con {{ etiquetaSeleccionGuiada }}.
                         </p>
                         <p class="mt-1">
-                            Cuéntame qué problema observas y, si puedes, sube una foto.
+                            CuÃ©ntame quÃ© problema observas y, si puedes, sube una foto.
                         </p>
                     </div>
                 </div>
@@ -1427,7 +1494,7 @@ const enviarMensaje = () => {
                                 : 'bg-white text-gray-900 dark:bg-zinc-900 dark:text-zinc-100 rounded-bl-none border border-sidebar-border/70'
                         "
                     >
-                        <!-- Imágenes adjuntas (mensajes del usuario) -->
+                        <!-- ImÃ¡genes adjuntas (mensajes del usuario) -->
                         <div
                             v-if="mensaje.rol === 'usuario' && mensaje.imagenes && mensaje.imagenes.length > 0"
                             class="mb-3 grid gap-2"
@@ -1564,7 +1631,7 @@ const enviarMensaje = () => {
                     </div>
                 </div>
 
-                <!-- Resultado del análisis visual (debajo del mensaje del usuario con imágenes) -->
+                <!-- Resultado del anÃ¡lisis visual (debajo del mensaje del usuario con imÃ¡genes) -->
                 <div
                     v-if="
                         mensaje.rol === 'usuario' &&
@@ -1576,13 +1643,13 @@ const enviarMensaje = () => {
                     <div class="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-xs dark:border-green-900/40 dark:bg-green-950/30">
                         <div class="flex flex-wrap gap-x-4 gap-y-1">
                             <span v-if="mensaje.resultado_analisis.cultivo_detectado" class="text-gray-700 dark:text-zinc-300">
-                                🌱 <strong>Cultivo:</strong> {{ mensaje.resultado_analisis.cultivo_detectado }}
+                                <strong>Cultivo:</strong> {{ mensaje.resultado_analisis.cultivo_detectado }}
                             </span>
                             <span v-if="mensaje.resultado_analisis.problema_detectado" class="text-gray-700 dark:text-zinc-300">
-                                🔍 <strong>Problema:</strong> {{ mensaje.resultado_analisis.problema_detectado }}
+                                <strong>Problema:</strong> {{ mensaje.resultado_analisis.problema_detectado }}
                             </span>
                             <span v-if="mensaje.resultado_analisis.nivel_gravedad" :class="colorGravedad(mensaje.resultado_analisis.nivel_gravedad)">
-                                ⚠️ <strong>Gravedad:</strong> {{ etiquetaGravedad(mensaje.resultado_analisis.nivel_gravedad) }}
+                                <strong>Gravedad:</strong> {{ etiquetaGravedad(mensaje.resultado_analisis.nivel_gravedad) }}
                             </span>
                             <span
                                 v-if="mostrarConfianza(mensaje.resultado_analisis)"
@@ -1593,7 +1660,7 @@ const enviarMensaje = () => {
                         </div>
                         <div v-if="mensaje.resultado_analisis.requiere_asesor_humano" class="mt-1 flex items-center gap-1 text-amber-700 dark:text-amber-400">
                             <AlertTriangle class="h-3 w-3" />
-                            <span>Se recomienda consultar con un asesor agrícola.</span>
+                            <span>Se recomienda consultar con un asesor agrÃ­cola.</span>
                         </div>
                     </div>
                 </div>
@@ -1668,7 +1735,7 @@ const enviarMensaje = () => {
                     </div>
 
                     <p v-if="seleccionGuiadaCompleta" class="mt-2 text-xs text-green-800 dark:text-green-300">
-                        Cuéntame qué problema observas y, si puedes, sube una foto.
+                        CuÃ©ntame quÃ© problema observas y, si puedes, sube una foto.
                     </p>
                 </div>
 
@@ -1681,7 +1748,7 @@ const enviarMensaje = () => {
                             Cultivo seleccionado: {{ etiquetaSeleccionGuiada }}
                         </p>
                         <p class="mt-1 text-[11px] text-green-700/90 dark:text-green-300/90">
-                            Este contexto se enviará junto con tu consulta.
+                            Este contexto se enviarÃ¡ junto con tu consulta.
                         </p>
                     </div>
 
@@ -1718,7 +1785,7 @@ const enviarMensaje = () => {
                         <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-600 dark:text-zinc-300">
                             <p class="truncate">
                                 {{ audioTemporal.file.name }}
-                                <span v-if="tamanoAudioFormateado">· {{ tamanoAudioFormateado }}</span>
+                                <span v-if="tamanoAudioFormateado">Â· {{ tamanoAudioFormateado }}</span>
                             </p>
                             <button
                                 type="button"
@@ -1730,37 +1797,39 @@ const enviarMensaje = () => {
                             </button>
                         </div>
                         <p class="text-[11px] text-gray-500 dark:text-zinc-400">
-                            Si envías solo audio, AgroAsistente lo transcribirá. Si también escribes texto, ese texto será tu consulta principal y el audio quedará adjunto.
+                            Si envÃ­as solo audio, AgroAsistente lo transcribirÃ¡. Si tambiÃ©n escribes texto, ese texto serÃ¡ tu consulta principal y el audio quedarÃ¡ adjunto.
                         </p>
                     </div>
                 </div>
 
-                <!-- Previsualización de imágenes seleccionadas -->
-                <div v-if="previsualizaciones.length > 0" class="mb-2 flex flex-wrap gap-2">
+                <!-- PrevisualizaciÃ³n de imÃ¡genes seleccionadas -->
+                <div v-if="previsualizaciones.length > 0" class="mb-2 -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
                     <div
                         v-for="(src, i) in previsualizaciones"
                         :key="i"
-                        class="relative"
+                        class="relative shrink-0"
                     >
-                        <img :src="src" alt="Imagen adjunta" class="h-16 w-16 rounded-lg object-cover border border-gray-300 dark:border-zinc-700" />
+                        <img :src="src" alt="Imagen adjunta" class="h-14 w-14 rounded-lg border border-gray-300 object-cover dark:border-zinc-700" />
                         <button
                             type="button"
                             @click="quitarImagen(i)"
-                            class="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-white hover:bg-red-600"
+                            class="absolute -right-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full bg-red-500 text-white shadow-sm hover:bg-red-600"
+                            :aria-label="`Eliminar imagen ${i + 1}`"
+                            title="Eliminar imagen"
                         >
                             <X class="h-3 w-3" />
                         </button>
                     </div>
                 </div>
 
-                <form @submit.prevent="enviarMensaje" class="relative flex items-center gap-2">
+                <form @submit.prevent="enviarMensaje" class="relative flex min-w-0 items-center gap-2 rounded-2xl border border-gray-200 bg-gray-50/95 p-2 shadow-sm dark:border-zinc-700/80 dark:bg-zinc-900/90">
                     <template v-if="audioGrabando">
                         <button
                             type="button"
                             @click="detenerGrabacion"
                             class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-amber-500 bg-amber-50 text-amber-700 transition-colors hover:bg-amber-100 dark:border-amber-600 dark:bg-amber-950/30 dark:text-amber-300 dark:hover:bg-amber-950/40"
-                            title="Detener grabación"
-                            aria-label="Detener grabación"
+                            title="Detener grabaciÃ³n"
+                            aria-label="Detener grabaciÃ³n"
                         >
                             <Square class="h-4 w-4" />
                         </button>
@@ -1768,8 +1837,8 @@ const enviarMensaje = () => {
                             type="button"
                             @click="cancelarGrabacion"
                             class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-red-500 bg-red-50 text-red-600 transition-colors hover:bg-red-100 dark:border-red-700 dark:bg-red-950/30 dark:text-red-300 dark:hover:bg-red-950/40"
-                            title="Cancelar grabación"
-                            aria-label="Cancelar grabación"
+                            title="Cancelar grabaciÃ³n"
+                            aria-label="Cancelar grabaciÃ³n"
                         >
                             <X class="h-4 w-4" />
                         </button>
@@ -1780,7 +1849,7 @@ const enviarMensaje = () => {
                         :disabled="!puedeIniciarGrabacion"
                         @click="iniciarGrabacion"
                         class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-gray-300 text-gray-500 transition-colors hover:border-green-600 hover:text-green-600 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-400"
-                        :title="audioEstado === 'solicitando_permiso' ? 'Solicitando permiso de micrófono...' : 'Grabar audio'"
+                        :title="audioEstado === 'solicitando_permiso' ? 'Solicitando permiso de micrÃ³fono...' : 'Grabar audio'"
                         aria-label="Grabar audio"
                     >
                         <Mic
@@ -1788,23 +1857,67 @@ const enviarMensaje = () => {
                             :class="audioEstado === 'solicitando_permiso' ? 'animate-pulse text-green-600 dark:text-green-400' : ''"
                         />
                     </button>
+                    <div class="relative">
+                        <button
+                            ref="botonAdjuntosRef"
+                            type="button"
+                            :disabled="accionesAdjuntosDeshabilitadas"
+                            @click="alternarMenuAdjuntos"
+                            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-gray-300 text-gray-500 transition-colors hover:border-green-600 hover:text-green-600 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-400"
+                            title="Adjuntar"
+                            aria-label="Abrir opciones de adjuntos"
+                            aria-haspopup="menu"
+                            :aria-expanded="menuAdjuntosAbierto ? 'true' : 'false'"
+                        >
+                            <Plus class="h-5 w-5" />
+                        </button>
 
-                    <!-- Botón adjuntar imagen -->
-                    <button
-                        type="button"
-                        :disabled="form.imagenes.length >= 5 || form.processing || audioGrabando || audioEstado === 'solicitando_permiso'"
-                        @click="fileInputRef?.click()"
-                        class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-gray-300 text-gray-500 transition-colors hover:border-green-600 hover:text-green-600 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-400"
-                        title="Adjuntar imagen"
-                    >
-                        <Paperclip class="h-5 w-5" />
-                    </button>
+                        <div
+                            v-if="menuAdjuntosAbierto"
+                            ref="menuAdjuntosRef"
+                            class="absolute bottom-full left-0 z-20 mb-2 w-48 rounded-xl border border-gray-200 bg-white p-1.5 shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
+                            role="menu"
+                            aria-label="Opciones de adjuntos"
+                        >
+                            <button
+                                type="button"
+                                class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                                @click="abrirSelectorGaleria"
+                                role="menuitem"
+                                aria-label="Subir imagen"
+                                title="Subir imagen"
+                            >
+                                <Paperclip class="h-4 w-4" />
+                                <span>Subir imagen</span>
+                            </button>
+                            <button
+                                type="button"
+                                class="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                                @click="abrirSelectorCamara"
+                                role="menuitem"
+                                aria-label="Tomar foto"
+                                title="Tomar foto"
+                            >
+                                <Camera class="h-4 w-4" />
+                                <span>Tomar foto</span>
+                            </button>
+                        </div>
+                    </div>
 
                     <input
                         ref="fileInputRef"
                         type="file"
                         accept="image/jpeg,image/jpg,image/png,image/webp"
                         multiple
+                        class="hidden"
+                        @change="seleccionarImagenes"
+                    />
+
+                    <input
+                        ref="cameraInputRef"
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
                         class="hidden"
                         @change="seleccionarImagenes"
                     />
@@ -1820,7 +1933,7 @@ const enviarMensaje = () => {
                         maxlength="5000"
                         enterkeyhint="send"
                         aria-label="Mensaje para AgroAsistente GT"
-                        class="flex-1 rounded-full border border-gray-300 bg-gray-50 px-4 py-2 text-sm focus:border-green-600 focus:outline-none focus:ring-1 focus:ring-green-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:focus:border-green-500 dark:focus:ring-green-500"
+                        class="min-w-0 flex-1 bg-transparent px-2 py-2 text-sm text-gray-900 placeholder:text-gray-500 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-400"
                         :disabled="form.processing || audioEstado === 'solicitando_permiso'"
                         autofocus
                     />
@@ -1833,7 +1946,9 @@ const enviarMensaje = () => {
                             audioEstado === 'solicitando_permiso' ||
                             (form.contenido.trim() === '' && form.imagenes.length === 0 && !tieneAudioListo)
                         "
-                        class="flex h-10 w-10 items-center justify-center rounded-full bg-green-600 text-white transition-colors hover:bg-green-700 disabled:opacity-50"
+                        class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-600 text-white transition-colors hover:bg-green-700 disabled:opacity-50"
+                        aria-label="Enviar mensaje"
+                        title="Enviar mensaje"
                     >
                         <Send class="h-5 w-5" />
                     </button>
@@ -1841,8 +1956,8 @@ const enviarMensaje = () => {
                 <p v-if="mensajeErrorEnvio" class="mt-2 text-center text-xs text-red-600 dark:text-red-400">
                     {{ mensajeErrorEnvio }}
                 </p>
-                <p class="mt-2 text-center text-[10px] text-gray-400 dark:text-zinc-500">
-                    AgroAsistente GT puede cometer errores. Verifica información importante antes de aplicar una acción.
+                <p class="mt-1 text-center text-[9px] leading-tight text-gray-400/90 dark:text-zinc-500">
+                    AgroAsistente GT puede cometer errores. Verifica informaciÃ³n importante antes de aplicar una acciÃ³n.
                 </p>
             </div>
         </div>
