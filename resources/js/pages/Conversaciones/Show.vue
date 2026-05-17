@@ -2,6 +2,8 @@
 import { Head, Link, setLayoutProps, useForm, usePoll } from '@inertiajs/vue3';
 import { ChevronLeft, Send, User, Bot, Plus, Paperclip, Camera, X, ImageIcon, AlertTriangle, Mic, Square, Trash2, Volume2 } from 'lucide-vue-next';
 import { computed, watch, watchEffect, ref, onMounted, onBeforeUnmount } from 'vue';
+import AnuncioPatrocinado from '@/components/anuncios/AnuncioPatrocinado.vue';
+import { anunciosMock } from '@/components/anuncios/anunciosMock';
 import audios from '@/routes/audios';
 import { index, show } from '@/routes/conversaciones';
 import { store as storeMensaje } from '@/routes/conversaciones/mensajes';
@@ -96,6 +98,8 @@ const form = useForm({
     imagenes: [] as File[],
     audio: null as File | null,
 });
+
+const anuncioChat = anunciosMock.chat;
 
 const esConversacionVacia = computed(() => props.conversacion.mensajes.length === 0);
 
@@ -1685,6 +1689,17 @@ const enviarMensaje = () => {
                         </div>
                     </div>
                 </div>
+            </div>
+        </div>
+
+        <div class="border-t border-sidebar-border/70 bg-white px-4 pt-3 dark:border-sidebar-border dark:bg-zinc-900">
+            <div class="mx-auto max-w-4xl">
+                <AnuncioPatrocinado
+                    :titulo="anuncioChat.titulo"
+                    :descripcion="anuncioChat.descripcion"
+                    :accion-texto="anuncioChat.accionTexto"
+                    :ubicacion="anuncioChat.ubicacion"
+                />
             </div>
         </div>
 

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { Head, usePage } from '@inertiajs/vue3';
 import { Camera, MessageSquare, TrendingUp } from 'lucide-vue-next';
+import AnuncioPatrocinado from '@/components/anuncios/AnuncioPatrocinado.vue';
+import { anunciosMock } from '@/components/anuncios/anunciosMock';
 import { dashboard } from '@/routes';
 
 defineOptions({
@@ -15,6 +17,7 @@ defineOptions({
 });
 
 const { auth } = usePage().props;
+const anuncioDashboard = anunciosMock.dashboard;
 </script>
 
 <template>
@@ -117,5 +120,12 @@ const { auth } = usePage().props;
                 </li>
             </ul>
         </div>
+
+        <AnuncioPatrocinado
+            :titulo="anuncioDashboard.titulo"
+            :descripcion="anuncioDashboard.descripcion"
+            :accion-texto="anuncioDashboard.accionTexto"
+            :ubicacion="anuncioDashboard.ubicacion"
+        />
     </div>
 </template>
