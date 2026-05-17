@@ -8,6 +8,9 @@ Route::inertia('/', 'Welcome', [
     'canRegister' => Features::enabled(Features::registration()),
 ])->name('home');
 
+Route::inertia('/terminos', 'legal/Terminos')->name('terminos');
+Route::inertia('/privacidad', 'legal/Privacidad')->name('privacidad');
+
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::inertia('dashboard', 'Dashboard')->name('dashboard');
     Route::get('conversaciones', [ConversacionController::class, 'index'])->name('conversaciones.index');
