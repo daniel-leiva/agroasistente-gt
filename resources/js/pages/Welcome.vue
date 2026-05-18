@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3';
+import AppLogoIcon from '@/components/AppLogoIcon.vue';
 import { dashboard, login, register } from '@/routes';
 
 withDefaults(
@@ -17,8 +18,9 @@ withDefaults(
 
     <div class="flex min-h-screen flex-col bg-white dark:bg-gray-950">
         <header class="flex items-center justify-between px-6 py-5">
-            <span class="text-base font-semibold text-gray-900 dark:text-white">
-                AgroAsistente GT
+            <span class="flex items-center gap-2 text-base font-semibold text-gray-900 dark:text-white">
+                <AppLogoIcon class="size-8 object-contain" />
+                Agroasistente
             </span>
             <nav class="flex items-center gap-3">
                 <Link
@@ -52,10 +54,10 @@ withDefaults(
             <h1
                 class="text-4xl font-bold tracking-tight text-gray-900 sm:text-5xl dark:text-white"
             >
-                AgroAsistente GT
+                Agroasistente
             </h1>
             <p class="mt-4 max-w-md text-lg text-gray-500 dark:text-gray-400">
-                Asistente agrícola inteligente para Guatemala. Consulta precios
+                Una aplicación de Agrovía para asistencia agrícola inteligente en Guatemala. Consulta precios
                 de cultivos, analiza imágenes de campo y recibe orientación
                 especializada.
             </p>

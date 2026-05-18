@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import { MessageSquare, Plus } from 'lucide-vue-next';
+import AnuncioPatrocinado from '@/components/anuncios/AnuncioPatrocinado.vue';
+import { anunciosMock } from '@/components/anuncios/anunciosMock';
 import { index, show, store } from '@/routes/conversaciones';
 
 type Conversacion = {
@@ -30,6 +32,8 @@ const form = useForm({});
 const createConversacion = () => {
     form.post(store.url());
 };
+
+const anuncioConversaciones = anunciosMock.conversaciones;
 </script>
 
 <template>
@@ -43,7 +47,7 @@ const createConversacion = () => {
                     Conversaciones
                 </h2>
                 <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                    Historial de consultas con AgroAsistente GT.
+                    Historial de consultas con Agroasistente.
                 </p>
             </div>
             <button
@@ -55,6 +59,13 @@ const createConversacion = () => {
                 Nueva conversación
             </button>
         </div>
+
+        <AnuncioPatrocinado
+            :titulo="anuncioConversaciones.titulo"
+            :descripcion="anuncioConversaciones.descripcion"
+            :accion-texto="anuncioConversaciones.accionTexto"
+            :ubicacion="anuncioConversaciones.ubicacion"
+        />
 
         <!-- Lista vacía -->
         <div
