@@ -19,11 +19,11 @@ defineProps<{
                 class="mx-auto inline-flex items-center gap-2 text-sm font-semibold text-gray-900 transition-colors hover:text-green-700 dark:text-white dark:hover:text-green-400"
             >
                 <div
-                    class="flex h-9 w-9 items-center justify-center rounded-md bg-green-600 text-white"
+                    class="flex h-9 w-9 items-center justify-center rounded-md"
                 >
-                    <AppLogoIcon class="size-5 fill-current" />
+                    <AppLogoIcon class="size-9 object-contain" />
                 </div>
-                AgroAsistente GT
+                Agroasistente
             </Link>
 
             <div
@@ -47,7 +47,7 @@ defineProps<{
             </div>
 
             <p class="mt-4 text-center text-xs text-gray-500 dark:text-gray-500">
-                Chat, análisis de imágenes y herramientas agrícolas en una sola cuenta.
+                Una aplicación de Agrovía para chat, análisis de imágenes y herramientas agrícolas.
             </p>
         </div>
     </div>

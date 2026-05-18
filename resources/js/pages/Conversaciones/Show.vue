@@ -1419,7 +1419,7 @@ const enviarMensaje = () => {
                         <Bot class="h-5 w-5 text-green-700 dark:text-green-400" />
                     </div>
                     <div class="rounded-2xl rounded-bl-none border border-sidebar-border/70 bg-white px-4 py-2 text-sm text-gray-900 shadow-sm dark:border-sidebar-border dark:bg-zinc-900 dark:text-zinc-100">
-                        Hola, soy AgroAsistente GT. ¿Con qué cultivo necesitas ayuda hoy?
+                        Hola, soy Agroasistente. ¿Con qué cultivo necesitas ayuda hoy?
                     </div>
                 </div>
 
@@ -1812,7 +1812,7 @@ const enviarMensaje = () => {
                             </button>
                         </div>
                         <p class="text-[11px] text-gray-500 dark:text-zinc-400">
-                            Si envías solo audio, AgroAsistente lo transcribirá. Si también escribes texto, ese texto será tu consulta principal y el audio quedará adjunto.
+                            Si envías solo audio, Agroasistente lo transcribirá. Si también escribes texto, ese texto será tu consulta principal y el audio quedará adjunto.
                         </p>
                     </div>
                 </div>
@@ -1947,7 +1947,7 @@ const enviarMensaje = () => {
                         "
                         maxlength="5000"
                         enterkeyhint="send"
-                        aria-label="Mensaje para AgroAsistente GT"
+                        aria-label="Mensaje para Agroasistente"
                         class="min-w-0 flex-1 bg-transparent px-2 py-2 text-sm text-gray-900 placeholder:text-gray-500 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-400"
                         :disabled="form.processing || audioEstado === 'solicitando_permiso'"
                         autofocus
@@ -1972,7 +1972,7 @@ const enviarMensaje = () => {
                     {{ mensajeErrorEnvio }}
                 </p>
                 <p class="mt-1 text-center text-[9px] leading-tight text-gray-400/90 dark:text-zinc-500">
-                    AgroAsistente GT puede cometer errores. Verifica información importante antes de aplicar una acción.
+                    Agroasistente puede cometer errores. Verifica información importante antes de aplicar una acción.
                 </p>
             </div>
         </div>

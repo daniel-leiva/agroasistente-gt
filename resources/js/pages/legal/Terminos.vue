@@ -17,7 +17,7 @@ import { home, register } from '@/routes';
 
             <section class="space-y-3 text-sm leading-6 text-gray-700 dark:text-gray-300">
                 <p>
-                    AgroAsistente GT es una herramienta digital de apoyo agricola con inteligencia artificial.
+                    Agroasistente es una herramienta digital de apoyo agricola con inteligencia artificial de Agrovía.
                     Su uso es bajo responsabilidad del usuario.
                 </p>
                 <p>
@@ -37,7 +37,7 @@ import { home, register } from '@/routes';
                     Publicidad y uso de informacion
                 </h2>
                 <p>
-                    El usuario acepta que AgroAsistente GT puede utilizar informacion generada por el uso de la
+                    El usuario acepta que Agroasistente puede utilizar informacion generada por el uso de la
                     plataforma para mejorar el servicio, generar estadisticas, personalizar la experiencia y mostrar
                     publicidad o contenido patrocinado relacionado con el sector agricola.
                 </p>

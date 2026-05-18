@@ -47,7 +47,7 @@ const anuncioConversaciones = anunciosMock.conversaciones;
                     Conversaciones
                 </h2>
                 <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                    Historial de consultas con AgroAsistente GT.
+                    Historial de consultas con Agroasistente.
                 </p>
             </div>
             <button

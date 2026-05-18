@@ -15,7 +15,7 @@ import { request } from '@/routes/password';
 defineOptions({
     layout: {
         title: 'Iniciar sesión',
-        description: 'Accede a tu espacio de AgroAsistente GT.',
+        description: 'Accede a tu espacio de Agroasistente, una aplicación de Agrovía.',
     },
 });
 

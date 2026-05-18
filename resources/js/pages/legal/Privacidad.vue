@@ -17,7 +17,7 @@ import { home, register } from '@/routes';
 
             <section class="space-y-3 text-sm leading-6 text-gray-700 dark:text-gray-300">
                 <p>
-                    En AgroAsistente GT usamos datos minimos para operar el servicio: datos basicos de cuenta, historial
+                    En Agroasistente usamos datos minimos para operar el servicio: datos basicos de cuenta, historial
                     de conversaciones, imagenes y audios compartidos por el usuario.
                 </p>
                 <p>
@@ -36,7 +36,7 @@ import { home, register } from '@/routes';
                     Uso de datos para mejora del servicio y publicidad
                 </h2>
                 <p>
-                    AgroAsistente GT podra usar informacion generada por el uso de la plataforma, como consultas,
+                    Agroasistente podra usar informacion generada por el uso de la plataforma, como consultas,
                     cultivos de interes, ubicacion general, interacciones, imagenes, audios y resultados de analisis
                     para mejorar la calidad del servicio, optimizar respuestas del asistente, generar estadisticas
                     internas, detectar errores, prevenir abusos y ofrecer contenido o publicidad relacionada con el

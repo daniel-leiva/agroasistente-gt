@@ -14,7 +14,7 @@ import { store } from '@/routes/register';
 defineOptions({
     layout: {
         title: 'Crear cuenta',
-        description: 'Regístrate para usar AgroAsistente GT desde tu móvil o computadora.',
+        description: 'Regístrate para usar Agroasistente desde tu móvil o computadora.',
     },
 });
 </script>
